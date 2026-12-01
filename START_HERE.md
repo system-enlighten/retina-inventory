@@ -49,3 +49,6 @@ Catalogue cards give priority to bundled thumbnails matched by housing number. O
 ### Sales CRM site capture
 
 Set `RETINA_GEOCODING_KEY` in the Vercel environment to a server-side Google Maps Platform key with the Geocoding API enabled, then redeploy. The CRM uses browser location permission to preview a map pin and request a locality. If location or lookup is unavailable, the sales rep can enter the area manually. The CRM records the timestamp on the server when a new lead is saved and displays it in IST. **Enquiries** lists leads marked **Inbound enquiry**, including those entered via **Add enquiry**.
+
+### After-sales service
+Add `apps-script/Service.gs` as a script file named Service, update Code.gs and redeploy the existing Apps Script web app. The service register creates a separate worksheet on first save. Sales → After-Sales Service links sales projects, tracks legacy supplies, requests, documents and project stages. Handover or an active AMC schedules 6-monthly maintenance, yearly maintenance and yearly designer staging. Completion schedules the next occurrence. AMC fees, payments and renewals are recorded on the contract; manufacturing job and estimate references are entered manually. Reports and technical documents are linked by HTTPS URL.

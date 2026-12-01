@@ -509,6 +509,37 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
 .crm-location-preview iframe{width:100%;height:150px;border:1px solid #aab8b5;display:block;margin:7px 0}
 .crm-capture-details{margin:12px 0}
 .crm-capture-details summary{cursor:pointer;font-weight:700;margin-bottom:10px}
+.service-body{display:grid;gap:14px;margin-top:14px;min-width:0}.service-body>section{min-width:0}.service-body .panel-body>.btn{margin-bottom:10px}.service-body td{white-space:normal;overflow-wrap:anywhere}
+
+    .d10-views {display:flex; flex-wrap:wrap; align-items:flex-start; gap:20px}
+    .d10-views figure {margin:0; width:min(100%,180px)}
+    .d10-views figure.d10-exploded {position:relative; width:min(100%,560px)}
+    .d10-views img {display:block; width:100%; height:auto}
+    .d10-hotspots {position:absolute; inset:0 0 auto; aspect-ratio:964/1632; pointer-events:none}
+    .d10-hotspot {position:absolute; left:64%; width:6%; height:2.9%; min-height:0;
+      opacity:0; pointer-events:auto; padding:0; font-size:12px}
+    .d10-hotspot:focus-visible {opacity:1}
+    .d10-selected {background:#f2e2d0}
+    .d10-hotspot:nth-child(1) {top:20.60%}
+    .d10-hotspot:nth-child(2) {top:24.15%}
+    .d10-hotspot:nth-child(3) {top:28.07%}
+    .d10-hotspot:nth-child(4) {top:31.54%}
+    .d10-hotspot:nth-child(5) {top:35.03%}
+    .d10-hotspot:nth-child(6) {top:38.53%}
+    .d10-hotspot:nth-child(7) {top:42.47%}
+    .d10-hotspot:nth-child(8) {top:45.85%}
+    .d10-hotspot:nth-child(9) {top:49.40%}
+    .d10-hotspot:nth-child(10) {top:52.49%}
+    .d10-hotspot:nth-child(11) {top:55.47%}
+    .d10-hotspot:nth-child(12) {top:59.07%}
+    .d10-hotspot:nth-child(13) {top:62.90%}
+    .d10-hotspot:nth-child(14) {top:66.50%}
+    .d10-hotspot:nth-child(15) {top:69.60%}
+    .d10-hotspot:nth-child(16) {top:73.05%}
+    .d10-hotspot:nth-child(17) {top:76.55%}
+    .d10-hotspot:nth-child(18) {top:79.55%}
+    .d10-hotspot:nth-child(19) {top:82.91%}
+    .d10-hotspot:nth-child(20) {top:85.96%}
 </style>
 <link rel="stylesheet" href="/production/product-guide.css?v=original-fonts">
 <script defer src="/production/product-guide.js?v=original-fonts"></script>
@@ -541,6 +572,7 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
 <script src="/production/catalogue-data.js"></script>
 <script src="/production/estimate-format.js"></script>
 <script src="/production/sales-crm.js"></script>
+<script src="/production/after-sales.js"></script>
 <script>
 function mountRegister(root) {
   const document = root.ownerDocument;
@@ -836,11 +868,11 @@ function mountRegister(root) {
     return productionLoad;
   }
 
-  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Sales Analysis", "Sales POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM"];
+  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Sales Analysis", "Sales POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "After-Sales Service"];
   const departments = [
     {id:"manufacturing", name:"Manufacturing Operations", scope:"Workshop, inventory, BOMs and R&D", pages:[0,13,1,2,3,5,6,12]},
     {id:"marketing", name:"Marketing", scope:"Campaigns and brand materials", pages:[3]},
-    {id:"sales", name:"Sales & Distribution", scope:"Billing, distribution and after-sales service", pages:[11,17,8,9,10,3,5]},
+    {id:"sales", name:"Sales & Distribution", scope:"Billing, distribution and after-sales service", pages:[11,17,8,9,10,18,3,5]},
     {id:"purchase", name:"Purchase & Supply Chain", scope:"Suppliers, purchasing and receiving", pages:[1,14,15,16]},
     {id:"accounts", name:"Accounts", scope:"Ledger, payments and reporting", pages:[]},
     {id:"legal", name:"Patent & Legal Team", scope:"Patents, IP and contracts", pages:[]},
@@ -904,7 +936,7 @@ function mountRegister(root) {
     for(const [ingredient, needed] of demand) {
       const item = find(data.ingredients, ingredient);
       if(!item) throw Error("Component SKU " + ingredient + " missing in stockroom.");
-      const batches = data.batches.filter(b => b.ingredient === ingredient && b.left > 0)
+      const batches = data.batches.filter(b => b.ingredient === ingredient && b.left > 0 && b.condition !== "Damaged")
         .sort((a, b) => a.expiry.localeCompare(b.expiry) || a.received.localeCompare(b.received) || a.id.localeCompare(b.id));
       let remaining = needed;
       for(const batch of batches) {
@@ -1045,20 +1077,14 @@ function mountRegister(root) {
 
   let legacyProducts = mergeLegacyCatalogue(null);
 
-  function inventoryHousingAction(id, available) {
-    return available > 0 ? btn("Configure","inventory-configure",id)
-      : '<button type="button" class="btn" disabled>Out of stock</button>';
-  }
-
   function legacyCards(existing, inventoryView = false, ordering = false, canOrder = true) {
-    const registered = new Set(db.ingredients.map(row => String(row.id).trim().toUpperCase()));
     const shown = new Set(existing.filter(row => !row.configuration).map(row => `${row.group}|${String(row.code || "").trim().toUpperCase()}`));
-    return legacyProducts.filter(item => !item.aliases.some(sku => shown.has(`${item.group}|${sku}`)))
+    return legacyProducts.filter(item => ![...item.aliases, item.fam.toUpperCase()].some(sku => shown.has(`${item.group}|${sku}`)))
       .map(item => {
-        const imported = item.aliases.some(sku => registered.has(sku));
-        const action = inventoryView ? (item.group === "Housing" ? inventoryHousingAction(item.id,item.balance) : !imported && canWrite ? btn("+ Add","import-legacy-component",item.id) : "")
+        const action = inventoryView ? (canWrite ? btn("Add to Cart","stock-cart-add","catalog:" + item.id) : "") +
+          (item.group === "Housing" && housingRecord(item) ? btn("Configure","inventory-configure",item.id,"mini") : "")
           : canWrite && (!ordering || canOrder) ? btn("+ Add",ordering ? "legacy-order" : "legacy-bom",item.id) : "";
-        return {...item, hideStockBadge:inventoryView && item.group === "Housing", status:inventoryView && Number.isFinite(item.balance) ? `Old stock · ${item.balance}` : "", action};
+        return {...item, status:inventoryView ? "0 in stockroom" : "", action};
       });
   }
   const division = group => /driver|control gear/i.test(group) ? "Driver"
@@ -1070,7 +1096,7 @@ function mountRegister(root) {
       && (group !== "Other" || items.some(item => item.group === group)));
     if (!categories.includes(state.category) && state.category) state.category = "";
     const buttons = ["", ...categories].map(group => {
-      const count = group ? items.filter(item => item.group === group).length : items.filter(item => item.group !== "LED").length;
+      const count = group ? items.filter(item => item.group === group).length : items.length;
       return `<button type="button" class="btn category-choice" data-action="catalog-category" data-id="${esc(group)}"
         aria-pressed="${group === state.category}">${catalogueIcon(group)}<span>${esc(group || "All products")}</span><small>${count}</small></button>`;
     }).join("");
@@ -1092,7 +1118,7 @@ function mountRegister(root) {
 
   function catalogueSections(state) {
     const query = state.query.trim().toLowerCase();
-    const groups = state.category ? [state.category] : divisions.filter(group => group !== "LED");
+    const groups = state.category ? [state.category] : divisions;
     const pageSize = state.view === "Table" || state.category ? 24 : 6;
     const matching = (state.items || []).filter(item =>
       [item.name,item.code,item.spec,item.group].join(" ").toLowerCase().includes(query));
@@ -1126,8 +1152,8 @@ function mountRegister(root) {
       const detail = housing ? [card?.fam || spec?.[0],
         (card?.dim || spec?.[4] || "").match(/(?:Opening|Cut[ -]?out)\s*:[^\n]*/i)?.[0],
         card?.watts || spec?.[5],card?.lumens,card?.beam || spec?.[1]] : [item.spec];
-      const cells = [item.code,item.name,...detail,Number.isFinite(item.price) ? priced(item.price) : "Price on request",item.status];
-      return `<tr>${cells.map(value => `<td>${esc(value || "—")}</td>`).join("")}<td>${item.action || ""}</td></tr>`;
+      const cells = [item.code,item.name,...detail,Number.isFinite(item.price) ? priced(item.price) : "",item.status];
+      return `<tr>${cells.map(value => `<td>${esc(value ?? "")}</td>`).join("")}<td>${item.action || ""}</td></tr>`;
     }).join(""));
   }
 
@@ -1174,14 +1200,14 @@ function mountRegister(root) {
     const image = item.image?.startsWith("./product_guide_assets/")
       ? "/production/" + item.image.slice(2) : item.image;
     return `<article class="playcard">
-      <div class="playcard-header draft">${catalogueIcon(item.group)}<span>${esc(item.group)}</span><span class="playcard-code${model ? " playcard-model" : ""}">${esc(model || item.code)}</span></div>
+      <div class="playcard-header draft">${catalogueIcon(item.group)}<span>${esc(item.group)}</span><span class="playcard-code${model || page === 1 ? " playcard-model" : ""}">${esc(model || item.code)}</span></div>
       ${image ? `<div class="playcard-image"><span class="playcard-placeholder" aria-hidden="true">${catalogueIcon(item.group)}</span>
         <img src="${esc(image)}" alt="${esc(item.name)}" loading="${index < 12 ? "eager" : "lazy"}" ${index < 4 ? 'fetchpriority="high"' : ""} decoding="async" referrerpolicy="no-referrer"></div>` : ""}
       <div class="playcard-copy"><h4>${["component-details","legacy-details","product-details"].includes(item.details) ? `<button type="button" class="playcard-title" data-action="${item.details}" data-id="${esc(item.id)}">${productName}</button>` : productName}</h4>${housingCardSpecs(housing,item.code) || `<p>${esc(item.spec)}</p>`}
         ${item.variant ? `<small>${esc(item.variant)}</small>` : ""}
         ${item.status && !item.hideStockBadge ? `<span class="tag ${item.warn ? "warn" : ""}">${esc(item.status)}</span>` : ""}
       </div>
-      <div class="playcard-footer"><strong>${Number.isFinite(item.price) ? priced(item.price) : "Price on request"}</strong>${item.action}</div>
+      <div class="playcard-footer">${Number.isFinite(item.price) ? `<strong>${priced(item.price)}</strong>` : ""}${item.action}</div>
     </article>`;
   }
 
@@ -1435,7 +1461,7 @@ function mountRegister(root) {
     const sheets = (db.productionSheets || []).filter(sheet => (sheet.kind === "Linear" ? "Linear" : "Basic") === productionKind);
     const reviews = (db.estimates || []).filter(estimate => estimate.productionUpload);
     const tabs = ["Basic","Linear"].map(kind => btn(kind + " Production Sheet","production-kind",kind,productionKind === kind ? "primary" : "")).join("");
-    return heading("", "Production Sheets", "Upload the Enlighten technical table, map Retina codes, and finalize the sheets before assigning a workbench.",
+    return stockOrdersPanel("Production") + heading("", "Production Sheets", "Upload the Enlighten technical table, map Retina codes, and finalize the sheets before assigning a workbench.",
       canWrite ? btn("Upload Enlighten Output","production-upload","","primary") : "") +
       (reviews.length ? panel("", "Awaiting mapping review", reviews.map(estimate =>
         `<div class="row between line"><strong>${esc(estimate.name)} · ${esc(estimate.salesOrder?.ref || estimate.ref)}</strong>
@@ -1529,7 +1555,7 @@ function mountRegister(root) {
 
   function productionPurchasesPage() {
     const requests = db.productionPurchaseRequests || [];
-    return heading("", "Production Purchases", "Drafts raised from shortages on production sheets.") +
+    return heading("", "Production Purchases", "Drafts raised from shortages on production sheets and stockroom orders.") + stockOrdersPanel("Purchase") +
       (requests.length ? requests.slice().reverse().map(draft => panel("",esc(draft.ref + " · " + draft.sheetRef),
         grid(["SKU","Material","Unit","Required","On hand at check","To purchase"],draft.lines.map(line =>
           `<tr><th scope="row">${esc(line.sku)}</th><td>${esc(line.name)}</td><td>${esc(line.unit)}</td>
@@ -1560,7 +1586,7 @@ function mountRegister(root) {
       ["Under Production", sheets.filter(sheet => sheet.status === "Assigned"), "No sheets assigned to production."],
       ["Completed Tasks", sheets.filter(sheet => ["Built", "Dispatched"].includes(sheet.status)), "No completed production sheets."]
     ];
-    return '<div class="production-queue">' + panel("", "Up for Production", queue) + groups.map(([title, rows, noRows]) => panel("", title,
+    return '<div class="production-queue">' + stockOrdersPanel("Production") + panel("", "Up for Production", queue) + groups.map(([title, rows, noRows]) => panel("", title,
       rows.length ? '<ul>' + rows.map(sheet => `<li><strong>${esc(sheet.name)}</strong>
         <small>${esc([salesOrderDetails(db,sheet).ref, sheet.ref, sheet.bench, sheet.status === "Built" ? "Ready to dispatch" : sheet.status === "Dispatched" ? "Dispatched" : ""].filter(Boolean).join(" · "))}</small>
         ${btn("Open sheet", "production-sheet", sheet.id, "mini")}</li>`).join("") + '</ul>' : empty(noRows))).join("") + '</div>';
@@ -1722,11 +1748,139 @@ function mountRegister(root) {
       (cards ? `<div class="capacity-grid">${cards}</div>` : empty("No luminaires in this view."));
   }
 
+  const stockCart = new Map();
+
+  function shortageRoute(item) {
+    return item?.supply || (division(item?.group) === "Housing" ? "Production" : "Purchase");
+  }
+
+  function stockCartItem(data,key) {
+    if (key.startsWith("stock:")) {
+      const item = find(data.ingredients,key.slice(6));
+      if (item) return item;
+    } else {
+      const source = find(legacyProducts,key.slice(8));
+      if (source) {
+        const aliases = [...source.aliases, source.fam.toUpperCase()];
+        const existing = data.ingredients.find(row => aliases.includes(row.id.toUpperCase()));
+        return existing || {
+          id:source.group === "Housing" ? source.fam || source.aliases[0] : source.code,
+          name:source.name, group:source.group, unit:"piece", image:source.image,
+          spec:source.spec, price:source.price, min:0, life:365
+        };
+      }
+    }
+    throw Error("A cart item is no longer available in the catalogue.");
+  }
+
+  function stockOrderLines(data,entries) {
+    const grouped = new Map();
+    for (const [key,qty] of entries) {
+      if (!qty) continue;
+      const item = stockCartItem(data,key);
+      const keySku = item.id.toUpperCase();
+      const line = grouped.get(keySku) || {item,sku:item.id,name:item.name,unit:item.unit,qty:0,route:shortageRoute(item)};
+      line.qty += qty;
+      if (line.qty > 1000000) throw Error("Use a quantity up to 1,000,000 per SKU.");
+      grouped.set(keySku,line);
+    }
+    return [...grouped.values()].map(line => {
+      const onHand = sum(data.batches.filter(batch => batch.ingredient === line.sku &&
+        batch.left > 0 && batch.condition !== "Damaged").map(batch => batch.left));
+      return {...line,available:Math.min(line.qty,onHand),short:Math.max(0,line.qty-onHand)};
+    });
+  }
+
+  function issueStockOrder(data,order) {
+    let issued = 0;
+    for (const line of order.lines) {
+      const available = sum(data.batches.filter(batch => batch.ingredient === line.sku &&
+        batch.left > 0 && batch.condition !== "Damaged").map(batch => batch.left));
+      const qty = Math.min(available,line.qty-line.issued);
+      if (!qty) continue;
+      const uses = allocate(data,[{count:qty,recipe:{[line.sku]:1}}]);
+      for (const {batch,used} of uses) {
+        batch.left -= used;
+        movement(data,batch,-used,"Stockroom issue · " + order.ref);
+      }
+      line.issued += qty;
+      issued += qty;
+    }
+    return issued;
+  }
+
+  function openStockCart() {
+    if (!stockCart.size) return modal("Stockroom Cart",empty("Your cart is empty."));
+    const entries = [...stockCart];
+    const projects = db.tables.filter(isProject);
+    modal("Stockroom Cart",
+      options("project","Request for",[["","Departmental requirement"],...projects.map(p => [p.id,p.name])],"")
+        .replace("<select name=\"project\" required>","<select name=\"project\">") +
+      input("purpose","Department or request reference","","text","maxlength='120'") +
+      grid(["SKU","Description","Quantity"],entries.map(([key,qty],index) => {
+        const item = stockCartItem(db,key);
+        return `<tr><td>${esc(item.id)}</td><td>${esc(item.name)}</td><td>${input("line"+index,
+          "Quantity · " + item.unit,qty,"number","required min='0' max='1000000' step='1'")}</td></tr>`;
+      }).join("")) + empty("Set a quantity to 0 to remove that item."),
+      form => {
+        const selection = entries.map(([key],index) => [key,number(read(form,"line"+index),1,0)]);
+        const lines = stockOrderLines(db,selection);
+        if (!lines.length) {
+          stockCart.clear();
+          render();
+          return;
+        }
+        const project = find(projects,read(form,"project"));
+        const purpose = project ? project.name : required(form,"purpose");
+        const ref = "STK-" + uid();
+        return () => modal("Review Stockroom Checkout",
+          `<p>${esc(purpose)}</p>` + grid(["SKU","Description","Requested","Available now","Short","Route"],
+            lines.map(line => `<tr><td>${esc(line.sku)}</td><td>${esc(line.name)}</td>
+              <td>${line.qty} ${esc(line.unit)}</td><td>${line.available}</td><td>${line.short}</td>
+              <td>${line.short ? esc(line.route) : "Stockroom"}</td></tr>`).join("")),
+          async () => {
+            await update(data => {
+              data.stockOrders ||= [];
+              if (data.stockOrders.some(order => order.ref === ref)) return;
+              const current = stockOrderLines(data,selection);
+              if (JSON.stringify(current.map(({sku,available,short,route}) => [sku,available,short,route])) !==
+                  JSON.stringify(lines.map(({sku,available,short,route}) => [sku,available,short,route])))
+                throw Error("Stock availability changed. Reopen the cart and review it again.");
+              const order = {id:ref,ref,projectId:project?.id || "",purpose,date:day(),
+                lines:current.map(({item,available,short,...line}) => {
+                  if (!find(data.ingredients,item.id)) data.ingredients.push(item);
+                  return {...line,issued:0};
+                })};
+              issueStockOrder(data,order);
+              data.stockOrders.push(order);
+            });
+            stockCart.clear();
+            render();
+          },lines.some(line => line.short) ? "Confirm and send shortages" : "Confirm stock issue");
+      },"Check stock");
+  }
+
+  function stockOrdersPanel(route = "") {
+    const orders = (db.stockOrders || []).slice().reverse();
+    const rows = orders.flatMap(order => order.lines.filter(line => !route ||
+      (line.route === route && line.qty > line.issued)).map(line => {
+      const remaining = line.qty - line.issued;
+      return `<tr><th scope="row">${esc(order.ref)}</th><td>${esc(order.purpose)}</td><td>${esc(line.sku)} · ${esc(line.name)}</td>
+        <td>${route ? remaining : line.qty} ${esc(line.unit)}</td>
+        ${route ? "" : `<td>${line.issued}</td><td>${remaining ? esc("Awaiting " + line.route.toLowerCase()) + " · " + remaining : "Fulfilled"}</td>`}
+        <td>${!route && remaining && canWrite ? btn("Issue available stock","stock-order-fill",order.id,"mini") : ""}</td></tr>`;
+    })).join("");
+    return rows ? panel("","Stockroom " + (route ? route.toLowerCase() + " requests" : "orders"),
+      grid(["Request","Project / Requirement","Component",route ? "Quantity outstanding" : "Requested",
+        ...(route ? [] : ["Issued","Status"]),"Updates"],rows)) : "";
+  }
+
   // Tab 02: Stockroom & Inventory
   function inventory() {
     const active = db.batches.filter(b => b.left > 0);
     const usable = new Map();
     for(const batch of active) {
+      if (batch.condition === "Damaged") continue;
       usable.set(batch.ingredient, (usable.get(batch.ingredient) || 0) + batch.left);
     }
     const capacities = dishCapacities(db.menu, usable);
@@ -1745,10 +1899,13 @@ function mountRegister(root) {
       const housingModel = group === "Housing" && db.menu.find(model =>
         Object.hasOwn(model.recipe || {}, i.id) && division(model.group) === "Housing" && model.image);
       return { id:i.id, name:i.name, code:i.id, group, image:i.image || housingModel?.image,
-        status:available ? `${available} ${i.unit} in stock` : "Out of stock", warn:available <= i.min,
-        spec:`${i.group || group} · Reorder at ${i.min} ${i.unit} · Lead time ${i.life} days`,
-        details:"component-details", hideStockBadge:group === "Housing",
-        action:group === "Housing" ? inventoryHousingAction(i.id,available) : btn("Receive stock","receive",i.id) };
+        status:`${available} ${i.unit} in stock`, warn:available <= i.min,
+        price:i.price ?? housingCardCatalogue({id:i.id,code:i.id})?.price,
+        variant:i.variant,
+        spec:[i.spec || i.group || group, ...new Set(active.filter(b => b.ingredient === i.id).map(b => locationOf(b)))].join(" · "),
+        details:"component-details",
+        action:(canWrite ? btn("Add to Cart","stock-cart-add","stock:" + i.id) : "") +
+          (group === "Housing" && housingRecord(housingCardCatalogue({id:i.id,code:i.id})) ? btn("Configure","inventory-configure",i.id,"mini") : "") };
     });
 
     const batches = lists[filter].filter(b => !storageFilter || storageKey(b) === storageFilter)
@@ -1756,16 +1913,17 @@ function mountRegister(root) {
         const i = find(db.ingredients, b.ingredient);
         return `<tr><td><b>${esc(i ? i.name : b.ingredient)}</b><small>SKU: ${esc(b.ingredient)} · Supplier: ${esc(b.supplier || "—")}${b.lot ? " · " + esc(b.lot) : ""}</small></td>
           <td><b>${b.left} ${esc(i?.unit || "pc")}</b><small>Initial ${b.receivedQty}</small></td>
-          <td>${esc(b.received)}</td>
+          <td>${esc(b.received)}<small>${esc(b.condition || "")}</small></td>
           <td><b>${esc(b.room)}</b><small>${esc(b.shelf)}</small></td>
           <td>${b.left ? btn("Relocate", "move", b.id, "mini") + " " + btn("Write off", "waste", b.id, "mini") : "—"}</td></tr>`;
       }).join("");
 
     const movements = [...db.activity].reverse().map(a => `<tr><td>${esc(a.date)}</td><td>${esc(a.name)}</td><td>${a.qty > 0 ? "+" : ""}${a.qty} ${esc(a.unit)}</td><td>${esc(a.reason)}</td><td>${esc(a.location)}</td></tr>`).join("");
 
-    return heading("02 / Stockroom & Storage map", "Component inventory", "Track raw housings, LEDs, drivers, lenses, and hardware locations across named racks.", btn("+ Component", "ingredient") + " " + btn("+ Receive Purchase", "receive", "", "primary")) +
+    return heading("02 / Stockroom & Storage map", "Component inventory", "Track raw housings, LEDs, drivers, lenses, and hardware locations across named racks.", canWrite ? btn("Cart (" + stockCart.size + ")", "stock-cart", "", "primary") + " " + btn("+ Receive Purchase", "receive") : "") +
       stats([["Luminaires buildable", capacities.filter(c => c.portions > 0).length], ["Low-stock alerts", low], ["Total Batches", active.length], ["Components listed", db.ingredients.length]]) +
       panel("02A", "Products", productCards([...ingredients, ...legacyCards(ingredients, true)])) +
+      stockOrdersPanel() +
       panel("02B", "Storage Map & Named Racks", storageMap(active)) +
       panel("02C", "Production Build Capacity", capacityCards(capacities)) +
       panel("02D", "Batch and Storage Location Register", `<p class="muted">Click any rack shelf above to isolate batches stored in that location.</p><div class="row">${Object.keys(lists).map(f => btn(f + " (" + lists[f].length + ")", "filter", f, f === filter ? "active mini" : "mini")).join("")}</div>` +
@@ -1789,7 +1947,7 @@ function mountRegister(root) {
 
   function staffCatalog({ ordering = false, canOrder = false } = {}) {
     const available = new Map();
-    for (const batch of db.batches) {
+    for (const batch of db.batches.filter(batch => batch.condition !== "Damaged")) {
       available.set(batch.ingredient, (available.get(batch.ingredient) || 0) + batch.left);
     }
     const capacity = new Map(dishCapacities(db.menu, available).map(entry => [entry.dish.id, entry.portions]));
@@ -1900,12 +2058,62 @@ function mountRegister(root) {
       <table class="bom-master-grid${multiLevel ? " bom-production-grid" : ""}"><colgroup>${columns}</colgroup>${groups}</table></div>`;
   }
 
+  const d10DrawingParts = [
+    ["","Trim, Round, Two-Tone",1],
+    ["","Spring Clip, Three-Prong, Orange",2],
+    ["M3 × 4 mm","Screw, Hex, Spring Clip Mounting",2],
+    ["","Heat Sink, Finned, Aluminium",1],
+    ["M4","Set Screw, Heat Sink",null],
+    ["Ø4 × Ø2.7 × H5 mm","Spacer, Light Source Bracket",2],
+    ["","Bracket, Light Source",1],
+    ["M3 × 4 mm","Screw, Flat Head, Light Source Bracket Mounting",2],
+    ["","Lens, Clear",1],
+    ["","Rubber Ring, Orange, Focus Ring",1],
+    ["","Focus Ring, Graduated, Aluminium",1],
+    ["M2.5 × 16 mm","Screw, Flat Head, Focus Assembly",2],
+    ["","Sliding Ring, Polycarbonate",1],
+    ["","Tilt Ring, Aluminium",1],
+    ["","Intermediate Ring, Aluminium, with Rotation Stop",1],
+    ["M3 × 6 mm","Screw, Round Head, Hex Socket",2],
+    ["Ø4.5 × H5 mm","Detent, Positioning",null],
+    ["M3 × 4 mm","Set Screw, Rotation Stop",null],
+    ["","Pull Hook, Q235 Steel",1],
+    ["","Baffle, Anti-Glare, Silver or Black Shown",1]
+  ];
+
+  function d10DrawingMarkup() {
+    const mapping = db.d10DrawingSkus || {};
+    const house = find(legacyProducts,"Housing-10");
+    const rows = d10DrawingParts.map(([dimensions,description,qty],index) => {
+      const number = index + 1;
+      const item = find(db.ingredients,mapping[number]);
+      return `<tr id="d10-part-${number}"><th scope="row">${number}</th><td>${esc(dimensions)}</td>
+        <td>${esc(description)}</td><td>${item ? btn(item.id,"component-details",item.id,"mini") : "—"}
+        ${canWrite ? btn(item ? "Change SKU" : "Link SKU","d10-link-sku",number,"mini") : ""}</td>
+        <td>${qty ?? "Verify"}</td><td>Pc.</td><td></td></tr>`;
+    }).join("");
+    return `<section class="d10-documentation">
+      <p>355° rotation · 0–25° tilt · Graduated focus adjustment</p>
+      <div class="d10-views">
+        ${house?.image ? `<figure><img src="${esc(house.image)}" alt="D.10 assembled housing"><figcaption>Assembled housing</figcaption></figure>` : ""}
+        <figure class="d10-exploded"><img src="/production/d10-exploded.png" alt="D.10 exploded view with a numbered English parts legend" width="964" height="1632">
+          <div class="d10-hotspots">${d10DrawingParts.map(([,description],i) => btn(String(i+1),"d10-part",i+1,"d10-hotspot")).join("")}</div>
+          <figcaption>Select a number to locate the BOM row.</figcaption>
+        </figure>
+      </div>
+      <h3>Exploded drawing parts</h3>
+      ${empty("Drawing quantities and SKU matches require verification before production release.")}
+      ${grid(["S#","Dimension","Description","SKU","Quantity","Unit","#Tag"],rows)}
+      </section>`;
+  }
+
   function showHousingBom(serial) {
     const housing = housingData?.housings[serial];
     const sections = housingBomMaster[serial] || {};
     const single = Object.keys(sections).length ? bomMasterGrid(serial,sections) : "";
     modal("Bill of Materials · D." + serial,
       `<p>${esc(housing?.name || "")}</p>
+      ${String(serial) === "10" ? d10DrawingMarkup() : ""}
       <details open><summary>Single-level BOM</summary>
         ${single || empty("No single-level BOM is recorded for this housing.")}</details>`);
     $("dialog").classList.add("housing-config-dialog");
@@ -1913,12 +2121,15 @@ function mountRegister(root) {
 
   // Tab 03: BOM & Specifications
   function recipes() {
-    const tabs = [["matrix","Fitting Matrix"],["all","Housing Database"],["linear","Linear Database"],["application","Application-Specific"],["bom","Bill of Materials"]];
-    return heading("", "Database", "", bomView === "bom" && canWrite ? btn("+ Add Luminaire","dish","","primary") : "") +
+    const tabs = [["matrix","Fitting Matrix"],["components","Components"],["all","Housing Database"],["linear","Linear Database"],["application","Application-Specific"],["bom","Bill of Materials"]];
+    return heading("", "Database", "", btn("D.10 Exploded View","housing-bom","10") +
+      (canWrite ? btn("Add Component","ingredient","","primary") + (bomView === "bom" ? btn("+ Add Luminaire","dish") : "") : "")) +
       '<nav class="row nomen-view" aria-label="Database views">' + tabs.map(([id,label]) =>
         `<button type="button" class="btn ${bomView === id ? "primary" : ""}" data-action="bom-view" data-id="${id}"
           aria-pressed="${bomView === id}">${label}</button>`).join("") + '</nav>' +
-      (bomView === "matrix" ? fittingMatrix() : bomView === "bom" ? staffCatalog() : housingDatabaseTable());
+      (bomView === "components" ? grid(["SKU","Description","Category","Variant","Compatible housings",""], db.ingredients.map(i =>
+        `<tr><th scope="row">${esc(i.id)}</th><td>${esc(i.name)}</td><td>${esc(i.group)}</td><td>${esc(i.variant || "")}</td><td>${esc(i.compatible || "")}</td><td>${canWrite ? btn("Edit","ingredient",i.id,"mini") : ""}</td></tr>`).join("")) :
+        bomView === "matrix" ? fittingMatrix() : bomView === "bom" ? staffCatalog() : housingDatabaseTable());
   }
 
   // Tab 04: Official 66-Page Architectural Catalogue (Native HTML Publication)
@@ -2176,6 +2387,10 @@ function mountRegister(root) {
     }
     if (department.id === "sales" && page === 17) {
       screen.innerHTML = crm.view();
+      return;
+    }
+    if (department.id === "sales" && page === 18) {
+      screen.innerHTML = service.view();
       return;
     }
     const requiresRegister = page !== 3 && page !== 4;
@@ -2834,8 +3049,14 @@ function mountRegister(root) {
       actions.page("11");
     }
   });
+  const service = window.createRetinaService({
+    esc,btn,panel,empty,grid,stats,heading,input,modal,request:productionRequest,render,
+    dialog:()=>$("dialog"),
+    salesData:()=>({projects:quoteProjects(),estimates:db.estimates||[],invoices:db.invoices||[]})
+  });
   const actions = {
     ...crm.actions,
+    ...service.actions,
     "supplier-master-unlock": () => {
       if (directoryOpen || department?.id !== "purchase" || page !== 15) return;
       const version = ++supplierUnlockVersion;
@@ -2867,7 +3088,7 @@ function mountRegister(root) {
     },
     "direct-add": id => {
       const stock = new Map();
-      for (const batch of db.batches) stock.set(batch.ingredient,(stock.get(batch.ingredient) || 0) + batch.left);
+      for (const batch of db.batches.filter(batch => batch.condition !== "Damaged")) stock.set(batch.ingredient,(stock.get(batch.ingredient) || 0) + batch.left);
       const choices = db.ingredients.filter(item => stock.get(item.id) > 0).map(item =>
         [item.id,`${item.id} · ${item.name} (${stock.get(item.id)} ${item.unit} available)`]);
       if (!choices.length) return modal("Add stock item",empty("Receive the driver or finished light into the stockroom first."));
@@ -3286,6 +3507,42 @@ function mountRegister(root) {
       root.querySelectorAll('[data-action="catalog-view"]').forEach(button =>
         button.setAttribute("aria-pressed",String(button.dataset.id === view)));
     },
+    "d10-part": id => {
+      const row = $("d10-part-" + id);
+      if (!row) return;
+      row.parentElement.querySelector(".d10-selected")?.classList.remove("d10-selected");
+      row.classList.add("d10-selected");
+      row.scrollIntoView({block:"nearest"});
+      row.querySelector("button")?.focus({preventScroll:true});
+    },
+    "d10-link-sku": id => {
+      if (!d10DrawingParts[Number(id)-1]) return;
+      modal("Link D.10 part " + id, options("sku","Component SKU",[["","Unlinked"],...ingredientOptions()],db.d10DrawingSkus?.[id])
+        .replace("<select name=\"sku\" required>","<select name=\"sku\">"),
+        async form => {
+          await update(data => {
+            const sku = read(form,"sku");
+            if (sku && !find(data.ingredients,sku)) throw Error("Component SKU was not found.");
+            data.d10DrawingSkus ||= {};
+            if (sku) data.d10DrawingSkus[id] = sku;
+            else delete data.d10DrawingSkus[id];
+          });
+          return () => showHousingBom(10);
+        });
+    },
+    "stock-cart-add": id => {
+      const current = stockCart.get(id) || 0;
+      modal("Add to Cart", amount("qty","Quantity",1), form => {
+        stockCart.set(id,current + number(read(form,"qty"),1));
+        render();
+      },"Add to Cart");
+    },
+    "stock-cart": openStockCart,
+    "stock-order-fill": id => update(data => {
+      const order = find(data.stockOrders || [],id);
+      if (!order) throw Error("Order is unavailable.");
+      if (!issueStockOrder(data,order)) throw Error("No additional stock is available to fulfil this order.");
+    }),
     "inventory-configure": id => {
       const item = find(legacyProducts,id) || housingCardCatalogue({id,code:id});
       if (housingRecord(item)) return configureHousing(item,null,null,true);
@@ -3352,7 +3609,8 @@ function mountRegister(root) {
       const locations = db.batches.filter(batch => batch.ingredient === id && batch.left > 0);
       modal(item.name, `<p>${esc(item.id)} · ${esc(item.group)} · Reorder at ${esc(item.min)} ${esc(item.unit)}</p>
         ${locations.length ? `<ul>${locations.map(batch => `<li>${esc(batch.room)} · ${esc(batch.shelf)} · ${esc(batch.left)} ${esc(item.unit)}</li>`).join("")}</ul>` : "<p>No batches in stock.</p>"}
-        ${canWrite ? btn("Edit component","ingredient",id) : ""}`);
+        ${item.compatible ? `<p>Compatible housings · ${esc(item.compatible)}</p>` : ""}
+        ${canWrite ? btn("Add to Cart","stock-cart-add","stock:" + id) + btn("Receive stock","receive",id) + (page === 2 ? btn("Edit component","ingredient",id) : "") : ""}`);
     },
     "product-details": id => {
       const item = find(db.menu, id);
@@ -3563,6 +3821,11 @@ function mountRegister(root) {
         (i ? `<p><b>SKU:</b> ${esc(i.id)}</p>` : input("id", "Component SKU (e.g. D.12, D0.3.0)", "")) +
         input("name", "Component Name & Description", i?.name || "") +
         input("image", "Product photo URL", i?.image || "", "url", "maxlength='2048'") +
+        input("spec", "Technical specifications", i?.spec || "", "text", "maxlength='300'") +
+        input("variant", "Variant", i?.variant || "", "text", "maxlength='120'") +
+        input("compatible", "Compatible housing SKUs", i?.compatible || "", "text", "maxlength='300'") +
+        input("price", "Price (optional)", i?.price ?? "", "number", "min='0' step='0.01'") +
+        options("supply", "Shortage route", values(["Production","Purchase"]), i?.supply || shortageRoute(i)) +
         options("group", "Component Category", values(["Housing", "LED Module", "Driver", "BOM Part", "Optical Accessory", "Hardware"]), i?.group || "Housing") +
         options("unit", "Unit of Measure", values(["piece", "meter", "kg", "pack", "set"]), i?.unit || "piece") +
         `<div class="fields">${input("life", "Lead / Storage Time (days)", i?.life ?? 365, "number", "required min='1' max='3650'")}${input("min", "Reorder Threshold", i?.min ?? 20, "number", "required min='0' max='10000'")}</div>`,
@@ -3574,6 +3837,11 @@ function mountRegister(root) {
             name: required(f, "name"),
             group: required(f, "group"),
             image: read(f, "image"),
+            spec: read(f, "spec"),
+            variant: read(f, "variant"),
+            compatible: read(f, "compatible"),
+            price: read(f, "price") === "" ? null : number(read(f, "price"),100,0) / 100,
+            supply: required(f,"supply"),
             unit: required(f, "unit"),
             life: number(read(f, "life"), 1),
             min: number(read(f, "min"), 1, 0)
@@ -3588,7 +3856,7 @@ function mountRegister(root) {
       if (!i) throw Error("Add a component before receiving stock.");
       modal("Receive Purchase into Stockroom",
         options("ingredient", "Component to Receive", ingredientOptions(), i.id) +
-        `<div class="fields">${amount("amount", "Quantity Received")}${input("supplier", "Supplier / Manufacturer", "Approved Vendor")}${input("received", "Received Date", day(), "date")}${input("lot", "Batch / PO Reference", "LOT-" + day().replace(/-/g, ""))}</div>` +
+        `<div class="fields">${amount("amount", "Quantity Received")}${input("supplier", "Supplier / Manufacturer", "Approved Vendor")}${input("received", "Received Date", day(), "date")}${input("lot", "Batch / PO Reference", "LOT-" + day().replace(/-/g, ""))}${options("condition","Condition",values(["New","Used","Damaged"]),"New")}</div>` +
         where(),
         f => update(d => {
           const ingredient = required(f, "ingredient");
@@ -3602,6 +3870,7 @@ function mountRegister(root) {
             left: receivedQty,
             supplier: read(f, "supplier"),
             lot: read(f, "lot"),
+            condition:required(f,"condition"),
             room: required(f, "room"),
             shelf: required(f, "shelf")
           };
@@ -3842,6 +4111,7 @@ function mountRegister(root) {
   }, {capture:true, signal:controller.signal});
 
   listen(root,"submit",crm.submit);
+  listen(root,"submit",service.submit);
   listen(root,"input",crm.previewRate);
   listen(root,"change",event=>{
     if (!event.target.matches("[data-crm-quote-effect]") || event.target.value==="") return;

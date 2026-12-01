@@ -38,3 +38,9 @@ Never commit .env, service account JSON/private keys, or RETINA_SHARED_SECRET to
 ## Product photographs from Google Sheets (image update)
 
 The card and housing-table views now read `Products` -> `Image URL` (column E) through the existing authenticated `catalog` API. For a base housing `D1.0.0`, the UI matches sheet SKU `D.1` (and similarly D.2, D.3). The URL must be publicly image-readable; Google Drive thumbnail links can be used. Cards fall back to their original category illustrations when the URL is empty or fails to load. The image mapping reloads when the page is refreshed. This does not replace the embedded catalogue or change stock transaction behavior.
+
+## Purchase Supplier Master
+
+Set `RETINA_SUPPLIER_MASTER_PASSWORD` as a private Vercel server environment variable. Use a strong, unique password and share it only with authorized Purchase staff. The optional `RETINA_SUPPLIER_MASTER_SHEET_ID` overrides Database V2 as the source. Give the existing Google service account Viewer access to the source spreadsheet. Keep the source Drive permissions restricted.
+
+The protected view reads columns A–H of the Supplier Master tab after confirming Purchase access and the password. The app clears the view on lock, navigation, sign-out, or after ten minutes.

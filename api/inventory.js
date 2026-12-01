@@ -129,12 +129,12 @@ export default async function handler(req,res) {
         .map(type=>components.find(component=>component.types.includes(type))?.long_name).find(Boolean);
       return res.json({ok:true,area:area || ''});
     }
-    if (action === 'crmLoad' || action === 'crmSave') {
+    if (['crmLoad','crmSave','serviceLoad','serviceSave'].includes(action)) {
       if (!canSee('sales')) return res.status(403).json({error:'Sales access is required.'});
       const {RETINA_SCRIPT_URL:url, RETINA_SHARED_SECRET:secret}=process.env;
       if (!url || !secret) return res.status(503).json({error:'Apps Script is not configured.'});
       const {revision,change}=req.body;
-      if (action === 'crmSave' && (!Number.isSafeInteger(revision) || revision < 0 || !change ||
+      if (['crmSave','serviceSave'].includes(action) && (!Number.isSafeInteger(revision) || revision < 0 || !change ||
           typeof change !== 'object' || Array.isArray(change) || JSON.stringify(change).length > 10000))
         return res.status(400).json({error:'Invalid CRM update.'});
       const upstream=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
@@ -172,7 +172,7 @@ export default async function handler(req,res) {
       }
       if(result.state && !manufacturing) {
         const d=result.state;
-        const stockView=purchasing ? {ingredients:d.ingredients,batches:d.batches,activity:d.activity,productionPurchaseRequests:d.productionPurchaseRequests || []} : {};
+        const stockView=purchasing ? {ingredients:d.ingredients,batches:d.batches,activity:d.activity,productionPurchaseRequests:d.productionPurchaseRequests || [],stockOrders:(d.stockOrders || []).map(order=>({...order,lines:order.lines.filter(line=>line.route==="Purchase")})).filter(order=>order.lines.length)} : {};
         const salesView=sales ? {salesProjects:(d.tables||[]).filter(row=>row.recordType==='project'||['Commercial','Residential','Hospitality','Other project'].includes(row.kind)).map(({id,name,address})=>({id,name,address})),billingProducts:(d.menu||[]).map(({id,code,name,price,configuration})=>({id,code,name,price,configuration})),sales:d.sales,estimates:d.estimates||[],invoices:d.invoices||[]} : {};
         result.state={name:d.name,currency:d.currency,tables:[],ingredients:[],batches:[],activity:[],menu:[],kots:[],sales:[],...stockView,...salesView};
       }

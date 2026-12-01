@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {createRoot}from'react-dom/client';
+import './retina-sign-in.css';
 
 const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
@@ -29,14 +30,27 @@ function App(){
    window.google.accounts.id.renderButton(document.getElementById('google-button'),{theme:'outline',size:'large',width:280});
   };
   if(window.google?.accounts?.id)render();
-  else {const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=render;document.head.appendChild(script);return()=>{cancelled=true;script.remove()}}
+  else {const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=render;script.onerror=()=>{if(!cancelled)setError('Google sign-in could not load. Please refresh and try again.')};document.head.appendChild(script);return()=>{cancelled=true;script.remove()}}
   return()=>{cancelled=true};
  },[loading,user]);
  useEffect(()=>{
   if(user)window.location.replace('/');
  },[user]);
- if(loading)return <div style={{fontFamily:'Arial',textAlign:'center',marginTop:140}}>Restoring your sign-in…</div>;
- if(!user)return <div style={{maxWidth:440,margin:'90px auto',padding:32,fontFamily:'Arial',background:'#fff',borderRadius:16}}><h1>Retina Inventory</h1><p>Sign in with your approved Gmail account.</p><div id="google-button"/><p style={{color:'firebrick'}}>{error}</p></div>;
- return <p>Opening Retina Orders &amp; Production…</p>;
+ return <main className="retina-sign-in">
+   <section className="retina-sign-in__content" aria-label="Retina sign in">
+     <h1 className="retina-sign-in__brand">RETINA</h1>
+     <p className="retina-sign-in__tagline">Architectural Lighting Company</p>
+     <blockquote className="retina-sign-in__quote">Light is the first element of design; without it there is no colour, form or texture</blockquote>
+     <div className="retina-sign-in__access">
+       {loading ? <p className="retina-sign-in__status" role="status">Restoring your sign-in…</p> :
+         user ? <p className="retina-sign-in__status" role="status">Opening Retina…</p> : <div className="retina-sign-in__google" id="google-button"/>}
+       {error && <p className="retina-sign-in__error" role="alert">{error}</p>}
+     </div>
+   </section>
+   <figure className="retina-sign-in__figure">
+     <img className="retina-sign-in__image" src="/retina-sign-in-light.jpg" alt="A single beam of light illuminates a sphere on a pedestal" width="1200" height="552"/>
+     <figcaption className="retina-sign-in__credit">Thomas E. Farin</figcaption>
+   </figure>
+ </main>;
 }
 createRoot(document.getElementById('root')).render(<App/>);

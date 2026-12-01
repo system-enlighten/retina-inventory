@@ -1,0 +1,98 @@
+@font-face {
+  font-family: 'Retina Italian Hand';
+  src: url('/fonts/italian-hand.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Retina Samarkan';
+  src: url('/fonts/samarkan.woff') format('woff');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Retina Avenir';
+  src: url('/fonts/avenir-light.woff') format('woff');
+  font-weight: 300;
+  font-display: swap;
+}
+html, body, #root { margin: 0; min-height: 100%; }
+.retina-sign-in, .retina-sign-in * { box-sizing: border-box; }
+.retina-sign-in {
+  min-height: 100vh;
+  min-height: 100svh;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(24px, 4vw, 72px);
+  padding: clamp(24px, 6.5vw, 100px);
+  background: #fff;
+  color: #171717;
+  font-family: 'Retina Avenir', 'Avenir Next', Arial, sans-serif;
+}
+.retina-sign-in__content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-width: 0;
+}
+.retina-sign-in__brand {
+  font: 400 clamp(42px, 5.5vw, 88px)/1 'Retina Samarkan', Georgia, serif;
+  margin: 0;
+}
+.retina-sign-in__tagline {
+  margin: 9px 0 0;
+  font-size: clamp(9px, 1vw, 14px);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.retina-sign-in__quote {
+  font: 400 clamp(26px, 3.05vw, 57px)/1.45 'Retina Italian Hand', cursive;
+  color: #c62b10;
+  margin: clamp(30px, 5vh, 65px) 0 0;
+  max-width: 100%;
+}
+.retina-sign-in__access {
+  margin-top: clamp(28px, 5vh, 64px);
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  min-height: 48px;
+  max-width: 100%;
+}
+.retina-sign-in__google { display: flex; justify-content: center; min-height: 40px; max-width: 100%; }
+.retina-sign-in__status, .retina-sign-in__error { margin: 0; font-size: 13px; line-height: 1.6; }
+.retina-sign-in__error { color: #a12615; overflow-wrap: anywhere; }
+.retina-sign-in__figure {
+  margin: 0;
+  width: 100%;
+  max-height: calc(100vh - 2 * clamp(24px, 6.5vw, 100px));
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+}
+.retina-sign-in__image {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  aspect-ratio: 4/5;
+  object-fit: cover;
+  object-position: 66.6667% center;
+  background: #171717;
+}
+.retina-sign-in__credit { text-align: right; margin: 12px 0 0; font-size: 12px; }
+@media (max-width: 760px) {
+  .retina-sign-in { grid-template-columns: 1fr; gap: 32px; padding: 38px 22px; }
+  .retina-sign-in__quote { font-size: clamp(26px, 6.3vw, 38px); }
+  .retina-sign-in__figure { max-height: none; max-width: 440px; justify-self: center; }
+  .retina-sign-in__image { aspect-ratio: 16/10; object-position: 67% center; }
+  .retina-sign-in__access { margin-top: 24px; }
+}
+@media (min-width: 761px) and (max-height: 550px) {
+  .retina-sign-in { padding: 24px; }
+  .retina-sign-in__quote { margin-top: 16px; font-size: clamp(24px, 3vw, 40px); }
+  .retina-sign-in__access { margin-top: 16px; }
+}
