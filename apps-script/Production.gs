@@ -155,7 +155,14 @@ function retinaEstimateMutation_(state, input) {
         result[key] = String(item.configuration[key] || '').slice(0,100);
         return result;
       },{finished:item.configuration.finished === true}) : null;
-      return {sku:sku,name:String(item.name || "").slice(0,160),configuration:configuration,count:item.count,cents:item.cents,kind:kind,lengthMm:kind === 'Linear' ? item.lengthMm : null,
+      var specs = ['country','finish','ip','watts','beam','cct'].reduce(function(result,key) {
+        var value = String(item.specs && item.specs[key] || '').slice(0,100);
+        if (value) result[key] = value;
+        return result;
+      },{});
+      return {sku:sku,name:String(item.name || "").slice(0,160),configuration:configuration,
+        unit:item.unit === 'm' ? 'm' : 'pcs',variant:String(item.variant || '').slice(0,160),specs:specs,
+        count:item.count,cents:item.cents,kind:kind,lengthMm:kind === 'Linear' ? item.lengthMm : null,
         sourceArticle:String(item.sourceArticle || '').slice(0,100),circuit:String(item.circuit || '').slice(0,100),
         floor:String(item.floor || '').slice(0,100),zone:String(item.zone || '').slice(0,100)};
     });

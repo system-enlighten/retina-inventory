@@ -540,6 +540,15 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
     .d10-hotspot:nth-child(18) {top:79.55%}
     .d10-hotspot:nth-child(19) {top:82.91%}
     .d10-hotspot:nth-child(20) {top:85.96%}
+
+    .estimate-editor {width:min(1050px,96vw); max-width:96vw}
+    .estimate-editor table {min-width:680px}
+    .estimate-editor td:first-child {min-width:240px}
+    .estimate-editor td:nth-child(3) {min-width:120px}
+    .estimate-editor [data-estimate-product],.estimate-editor td small {display:block; margin-top:5px}
+    .estimate-matches {border:1px solid var(--rule); max-height:180px; overflow:auto; background:var(--paper)}
+    .estimate-matches button {display:block; width:100%; text-align:left; padding:7px 9px; border:0; border-bottom:1px solid var(--rule); background:transparent; color:inherit; cursor:pointer}
+    .estimate-matches button:hover,.estimate-matches button:focus-visible {background:#e8eded}
 </style>
 <link rel="stylesheet" href="/production/product-guide.css?v=original-fonts">
 <script defer src="/production/product-guide.js?v=original-fonts"></script>
@@ -1068,7 +1077,7 @@ function mountRegister(root) {
         const parsedPrice = String(rawPrice ?? "").trim().replace(/[₹, ]/g, "");
         const price = /^\d+(?:\.\d{1,2})?$/.test(parsedPrice) ? Number(parsedPrice) : null;
         const fields = [row.fam,row.beam,row.mount,row.ip,row.heat,row.dim,row.kind,row.w,row.volt,row.cct,row.make,row.mode,row.load,row.typo,row.cur];
-        return {id:`${group}-${row.n}`, code:row.sku || defaults[group], aliases, group, image, balance, price, fam:row.fam || "", beam:row.beam, dim:row.dim, watts:row.heat, lumens:row.lumens || row["Lumen Output"] || product?.["Lumen Output"] || product?.["Lumens"] || product?.["Luminous Flux"], cutoff:row.cutoff || row.cutoffAngle || row["Cutoff Angle"] || product?.["Cutoff Angle"] || product?.["Cut-off Angle"],
+        return {id:`${group}-${row.n}`, code:row.sku || defaults[group], aliases, group, image, balance, price, fam:row.fam || "", beam:row.beam, dim:row.dim, watts:row.heat, cct:row.cct, ip:row.ip, country:row.country, finish:row.finish, lumens:row.lumens || row["Lumen Output"] || product?.["Lumen Output"] || product?.["Lumens"] || product?.["Luminous Flux"], cutoff:row.cutoff || row.cutoffAngle || row["Cutoff Angle"] || product?.["Cutoff Angle"] || product?.["Cut-off Angle"],
           name:String(row.name || row.code || product?.["Product Name"] || `${group} ${row.n}`),
           spec:fields.filter(Boolean).join(" · "), details:"legacy-details"};
       });
@@ -2818,9 +2827,9 @@ function mountRegister(root) {
         if (quoteLines.length + 1 + selectedAccessories.length > 300) throw Error("An estimate supports up to 300 lines.");
         const count = number(read(form,"quantity"),1);
         const cents = number(read(form,"price0"),100);
-        quoteLines.push({sku:item.code,name:item.name,count,cents,circuit:read(form,"circuit"),configuration:item.configuration});
+        quoteLines.push({sku:item.code,name:item.name,count,cents,circuit:read(form,"circuit"),configuration:item.configuration,unit:estimateUnit(item),variant:estimateProduct(item).variant,specs:estimateProduct(item).specs});
         selectedAccessories.forEach(product => quoteLines.push({sku:product.code,name:product.name,count,
-          cents:Math.round(product.price*100),circuit:read(form,"circuit")}));
+          cents:Math.round(product.price*100),circuit:read(form,"circuit"),unit:estimateUnit(product)}));
         quoteDrafts.set(projectId,draft);
         render();
       },"Add to estimate");
@@ -2891,7 +2900,7 @@ function mountRegister(root) {
   }
 
   function documentHTML(doc) {
-    const template = window.retinaEstimateFormat;
+    const template = doc.invoice ? window.retinaEstimateFormat : window.retinaEstimateWithoutSupplied;
     if (!template) throw Error("Estimate format could not load. Reload Retina and try again.");
     const format = (html, fields) => html.replace(/\{\{(\w+)\}\}/g, (_, field) => esc(fields[field] ?? ""));
     const stamp = doc.invoice?.createdAt || doc.issued?.issuedAt;
@@ -2899,9 +2908,11 @@ function mountRegister(root) {
     const title = doc.invoice ? (doc.invoice.status === "Issued" ? "INVOICE · " : "DRAFT INVOICE · ") + doc.title + " · " + doc.invoice.id :
       "BILL OF QUANTITIES FOR LIGHT FITTINGS · " + doc.title + " · " + doc.estimate.ref + " · " +
       (doc.issued.issuedAt ? estimateVersion(doc.issued) : "DRAFT");
-    const lines = doc.items.map(item => format(template.line,{0:item.circuit,1:(item.name || item.sourceArticle || item.sku) + (item.lengthMm ? "\n" + item.lengthMm + " mm" : ""),
+    const lines = doc.items.map(item => format(template.line,{0:item.circuit,1:(item.name || item.sourceArticle || item.sku) + (!doc.invoice && item.variant ? "\n" + item.variant : "") + (item.lengthMm ? "\n" + item.lengthMm + " mm" : ""),
       4:item.sku,5:item.configuration?.led ? "LED " + item.configuration.led : "",
-      14:item.configuration?.driver,16:item.count.toFixed(2),19:money(item.cents / 100),20:money(item.count * item.cents / 100)})).join("");
+      6:item.specs?.country,9:item.specs?.finish,10:item.specs?.ip,
+      11:item.specs?.watts,12:item.specs?.beam,13:item.specs?.cct,
+      14:item.configuration?.driver,16:doc.invoice ? item.count.toFixed(2) : item.count + " " + estimateUnit(item),19:money(item.cents / 100),20:money(item.count * item.cents / 100)})).join("");
     const footer = doc.invoice ? `<div style="padding:16px;font:14px Arial"><p>Dispatch ${esc(doc.invoice.dispatchId)} · ${esc(doc.invoice.dispatchRef)}</p>
       ${doc.invoice.salesOrderRef ? `<p>Sales order ${esc(doc.invoice.salesOrderRef)}</p>` : ""}
       <p>${esc(doc.invoice.note || "")}</p><p>Advance applied · ${esc(money(doc.invoice.advanceCents / 100))}</p><p>Balance before tax · ${esc(money(invoiceBalance(doc.invoice) / 100))}</p></div>` : "";
@@ -2947,7 +2958,7 @@ function mountRegister(root) {
       `<section class="billing-workspace"><div class="billing-detail">${doc ? `<header><strong>${esc(doc.title)}</strong><small>${esc(doc.invoice?.id || doc.estimate.ref)} · ${esc(status)}</small></header>
       <nav class="row billing-toolbar" aria-label="${label} actions">${actions}</nav>
       <div class="billing-paper"><iframe id="billing-preview" title="${label} document" srcdoc="${esc(documentHTML(doc))}"></iframe></div>` : empty("No " + label.toLowerCase() + "s yet.")}</div>
-      ${list ? `<nav class="billing-tabs" aria-label="${label} list">${list}${history}</nav>` : ""}</section>`;
+      ${list || !invoices ? `<nav class="billing-tabs" aria-label="${label} list">${list}${!invoices ? btn("+ New Estimate","estimate-new") : ""}${history}</nav>` : ""}</section>`;
   }
 
   async function saveEstimate(action, estimate) {
@@ -2998,40 +3009,115 @@ function mountRegister(root) {
     });
   }
 
+  function estimateUnit(item) {
+    if (item.unit) return /^(m|met(?:er|re)s?)$/i.test(item.unit) ? "m" : "pcs";
+    return /\blinear (?:flex|strip)\b|\bled strip\b/i.test(item.name || "") && !item.lengthMm ? "m" : "pcs";
+  }
+
+  function estimateProduct(product) {
+    const configuration = product.configuration;
+    const variant = [product.variant || configuration?.variant, configuration?.led, configuration?.driver]
+      .filter(Boolean).join(" · ");
+    const specs = Object.fromEntries(["country","finish","ip","watts","beam","cct"].map(key =>
+      [key, product.specs?.[key] || product[key] || ""]).filter(([,value]) => value));
+    const sku = product.code;
+    return {sku,name:product.name,variant,configuration,specs,unit:estimateUnit(product),price:product.price,
+      search:[sku,product.name,variant,product.spec].filter(Boolean).join(" ").toLowerCase()};
+  }
+
   function reviseEstimate(estimate, output, draft = false) {
     const revision = estimate?.versions?.length || 0;
     const source = output || estimate?.source;
-    const items = output ? output.items.map(item => ({...item,sourceArticle:item.sku})) : estimate?.items || [{sku:"",count:1}];
+    const items = output ? output.items.map(item => ({...item,sourceArticle:item.sku})) : estimate?.items || [{}];
+    const products = [...(db.billingProducts || db.menu),...legacyProducts].filter(p => p.code).map(estimateProduct);
+    const rowItems = new Map();
+    let index = 0;
+    const row = item => {
+      const id = index++;
+      rowItems.set(String(id),{...item,unit:estimateUnit(item)});
+      return `<tr data-estimate-row="${id}">
+        <td><label>Product or variant<input type="search" name="sku${id}" data-estimate-search autocomplete="off" required
+          placeholder="Search name, SKU or variant" value="${esc(item.sku || "")}"></label>
+          <div class="estimate-matches" hidden></div><small data-estimate-product>${esc([item.name,item.variant].filter(Boolean).join(" · "))}</small></td>
+        <td><span data-estimate-specs>${esc(Object.values(item.specs || {}).filter(Boolean).join(" · ") || "—")}</span>
+          <small>${sourceLocation(item)} ${item.lengthMm ? cutLength(item) : ""}</small></td>
+        <td>${input("count"+id,"Quantity",item.count ?? 1,"number","required min='1' max='1000000' step='1'")}
+          ${options("unit"+id,"Unit",[["pcs","Pieces (pcs)"],["m","Metres (m)"]],estimateUnit(item))}</td>
+        <td>${billingPrice(id,item.cents ? item.cents / 100 : "")}</td>
+        <td><button class="btn mini" type="button" data-remove-estimate-row aria-label="Remove product row">Remove</button></td></tr>`;
+    };
+    const project = quoteProjects();
+    const newId = estimate?.id || crypto.randomUUID();
     modal(draft ? (estimate ? "Edit Estimate" : "Add New Estimate") : "Issue estimate · Version " + (revision + 1) + " / Revision " + revision,
+      (!estimate && !output && project.length ? `<label>Existing project (optional)<select name="project">
+        <option value="">Enter project name below</option>${project.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>` : "") +
       input("name","Project name",output?.projectName || estimate?.name,"text","required maxlength='120'") +
-      grid(["Source article / circuit","Cut length","Ordering SKU","Qty","Unit price"],items.map((item,index) =>
-        `<tr><td>${esc(item.sourceArticle || item.sku)}<br>${sourceLocation(item)}</td><td>${cutLength(item)}</td>
-        <td>${billingSku(index,item.sku)}</td>
-        <td>${input("count"+index,"Units",item.count,"number","required min='1' max='1000000' step='1'")}</td>
-        <td>${billingPrice(index,item.cents ? item.cents / 100 : "")}</td></tr>`).join("")),
+      grid(["Product / variant","Specifications","Quantity / unit","Unit price",""],items.map(row).join("")) +
+      '<button type="button" class="btn" data-add-estimate-row>+ Add Row</button>',
       form => {
-        const lines = [...items];
-        while (form.has("sku"+lines.length)) lines.push({});
+        const lines = [...rowItems].map(([id,item]) => {
+          const sku = required(form,"sku"+id);
+          if (sku.toUpperCase() !== (item.sku || "").toUpperCase())
+            throw Error("Select a matching product or variant from the results.");
+          const untaxed = number(read(form,"price"+id),100);
+          return {...item,count:number(read(form,"count"+id),1),unit:required(form,"unit"+id),cents:untaxed};
+        });
+        if (!lines.length) throw Error("Add at least one product.");
         return saveEstimate(draft ? (estimate ? "estimateEdit" : "estimateSave") : "estimateIssue",
-          {id:estimate?.id || crypto.randomUUID(),revision,source,name:required(form,"name"),
-            items:lines.map((item,index) => ({...item,sku:required(form,"sku"+index),count:number(read(form,"count"+index),1),
-              name:billingCatalogue().get(read(form,"sku"+index).toUpperCase())?.name || (read(form,"sku"+index) === item.sku ? item.name : ""),
-              cents:number(read(form,"price"+index),100)}))});
+          {id:newId,revision,source:read(form,"project") ? {...source,localProjectId:read(form,"project")} : source,
+            name:required(form,"name"),items:lines});
       },draft ? "Save draft" : "Issue estimate");
-    attachBillingCatalogue();
-    if (draft) {
-      const table = $("dialog").querySelector("tbody");
-      let index = items.length;
-      const add = document.createElement("button");
-      add.type = "button"; add.className = "btn"; add.textContent = "+ Add line";
-      add.onclick = () => {
-        if (index >= 300) return;
-        table.insertAdjacentHTML("beforeend",`<tr><td></td><td></td><td>${billingSku(index)}</td>
-          <td>${amount("count"+index,"Units",1)}</td><td>${billingPrice(index)}</td></tr>`);
-        index++;
-      };
-      table.closest(".scroll").after(add);
-    }
+
+    const dialog = $("dialog"), form = dialog.querySelector("form"), table = form.querySelector("tbody");
+    dialog.classList.add("estimate-editor");
+    form.addEventListener("input", event => {
+      if (!event.target.matches("[data-estimate-search]")) return;
+      const query = event.target.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      const tr = event.target.closest("tr"), matches = tr.querySelector(".estimate-matches");
+      form.querySelectorAll(".estimate-matches").forEach(other => { if (other !== matches) other.hidden = true; });
+      if (!query.length) { matches.hidden = true; return; }
+      const results = products.map((product,i) => ({product,i})).filter(({product}) =>
+        query.every(part => product.search.includes(part))).slice(0,12);
+      matches.innerHTML = results.length ? results.map(({product,i}) =>
+        `<button type="button" data-estimate-choice="${i}"><strong>${esc(product.sku)} · ${esc(product.name)}</strong>
+          ${product.variant ? `<small>${esc(product.variant)}</small>` : ""}</button>`).join("") : empty("No matching products.");
+      matches.hidden = false;
+    });
+    form.addEventListener("keydown", event => {
+      if (event.target.matches("[data-estimate-search]") && event.key === "ArrowDown") {
+        const match = event.target.closest("tr").querySelector(".estimate-matches:not([hidden]) button");
+        if (match) { event.preventDefault(); match.focus(); }
+      }
+    });
+    form.addEventListener("change", event => {
+      if (event.target.name === "project" && event.target.value) form.elements.name.value = find(project,event.target.value)?.name || "";
+    });
+    form.addEventListener("click", event => {
+      if (event.target.closest("[data-add-estimate-row]")) {
+        if (rowItems.size >= 300) return;
+        table.insertAdjacentHTML("beforeend",row({}));
+        table.lastElementChild.querySelector("input").focus();
+      }
+      const tr = event.target.closest("[data-estimate-row]");
+      if (!tr) return;
+      const id = tr.dataset.estimateRow;
+      if (event.target.closest("[data-remove-estimate-row]")) {
+        rowItems.delete(id);
+        tr.remove();
+      }
+      const choice = event.target.closest("[data-estimate-choice]");
+      if (!choice) return;
+      const {search,price,...product} = products[Number(choice.dataset.estimateChoice)];
+      const existing = rowItems.get(id);
+      rowItems.set(id,{...existing,...product});
+      form.elements["sku"+id].value = product.sku;
+      form.elements["unit"+id].value = product.unit;
+      form.elements["price"+id].value = price > 0 ? price : "";
+      tr.querySelector("[data-estimate-product]").textContent = [product.name,product.variant].filter(Boolean).join(" · ");
+      tr.querySelector("[data-estimate-specs]").textContent = Object.values(product.specs).join(" · ") || "—";
+      tr.querySelector(".estimate-matches").hidden = true;
+      form.elements["count"+id].focus();
+    });
   }
 
   // Actions Dispatcher
@@ -3358,6 +3444,7 @@ function mountRegister(root) {
       const active = [...(tabs?.querySelectorAll("button") || [])].find(button => button.dataset.id === key);
       if (active) tabs.scrollLeft = active.offsetLeft - tabs.offsetLeft;
     },
+    "estimate-new": () => reviseEstimate(null,null,true),
     "estimate-edit": key => {
       const doc = selectedDocument(key);
       if (doc.estimate.payment) throw Error("This estimate has been released to production.");
