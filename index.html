@@ -542,7 +542,16 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
     .d10-hotspot:nth-child(20) {top:85.96%}
 
     .estimate-editor {width:min(1050px,96vw); max-width:96vw}
-    .estimate-editor table {min-width:680px}
+    .estimate-editor table {min-width:760px}
+    .estimate-editor td {vertical-align:top; padding:7px}
+    .estimate-editor td input,.estimate-editor td select {margin:0; min-height:32px; padding:5px 7px}
+    .estimate-editor td label {font-size:0; margin:0}
+    .estimate-editor td label input,.estimate-editor td label select {font-size:14px}
+    .estimate-editor td:nth-child(3) input {width:100%;min-width:90px}
+    .estimate-editor .estimate-qty > div {display:grid;grid-template-columns: minmax(58px,1fr) 66px;gap:5px}
+    .estimate-editor .estimate-qty input {min-width:0}
+    .estimate-sr-only {position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+    .billing-tabs .estimate-plus {min-width:42px;font-size:1.2rem;text-align:center}
     .estimate-editor td:first-child {min-width:240px}
     .estimate-editor td:nth-child(3) {min-width:120px}
     .estimate-editor [data-estimate-product],.estimate-editor td small {display:block; margin-top:5px}
@@ -2813,22 +2822,24 @@ function mountRegister(root) {
       catalog.filter(other => other.code?.toUpperCase() === product.code.toUpperCase()).length === 1);
     const accessoryFields = accessories.length ? '<fieldset><legend>Optional accessories</legend>' +
       accessories.map((product,index) => `<label><input type="checkbox" name="accessory" value="${index}">
-        ${esc(product.code)} · ${esc(product.name)} · ${money(product.price)} per housing</label>`).join("") + '</fieldset>' : "";
+        ${esc(product.code)} · ${esc(product.name)} · ${money(product.price)} per housing</label>
+        ${input("accessoryHsn"+index,"Accessory HSN",product.hsn || "","text","inputmode=numeric pattern=\'[0-9]{1,12}\' maxlength=12")}`).join("") + '</fieldset>' : "";
     const effectOptions = crm.selections(projectId);
     const effectField = effectOptions.length ? `<label>Use the CRM lighting selection for this product
       <select data-crm-quote-effect><option value="">Enter quantity and price below</option>
       ${effectOptions.map((line,index)=>`<option value="${index}" data-count="${line.count}" data-cents="${line.cents ?? ""}">${esc(crm.selectionText(line.options))}</option>`).join("")}</select></label>` : "";
     modal("Add " + item.name,`<p>${esc(item.code)}</p>` + effectField + amount("quantity","Quantity",1) +
-      billingPrice(0,item.price > 0 ? item.price : "") + input("circuit","Circuit number","","text","maxlength='100'") + accessoryFields,
+      billingPrice(0,item.price > 0 ? item.price : "") + input("hsn","HSN",item.hsn || "","text","required inputmode=numeric pattern=\'[0-9]{1,12}\' maxlength=12") + input("circuit","Circuit number","","text","maxlength='100'") + accessoryFields,
       form => {
         const draft = quoteDrafts.get(projectId) || {id:crypto.randomUUID(),lines:[]};
         const quoteLines = draft.lines;
-        const selectedAccessories = [...new Set(form.getAll("accessory"))].map(index => accessories[Number(index)]).filter(Boolean);
+        const selectedAccessories = [...new Set(form.getAll("accessory"))].map(index =>
+          ({product:accessories[Number(index)],hsn:required(form,"accessoryHsn"+index)})).filter(entry => entry.product);
         if (quoteLines.length + 1 + selectedAccessories.length > 300) throw Error("An estimate supports up to 300 lines.");
         const count = number(read(form,"quantity"),1);
         const cents = number(read(form,"price0"),100);
-        quoteLines.push({sku:item.code,name:item.name,count,cents,circuit:read(form,"circuit"),configuration:item.configuration,unit:estimateUnit(item),variant:estimateProduct(item).variant,specs:estimateProduct(item).specs});
-        selectedAccessories.forEach(product => quoteLines.push({sku:product.code,name:product.name,count,
+        quoteLines.push({sku:item.code,name:item.name,hsn:required(form,"hsn"),count,cents,circuit:read(form,"circuit"),configuration:item.configuration,unit:estimateUnit(item),variant:estimateProduct(item).variant,specs:estimateProduct(item).specs});
+        selectedAccessories.forEach(({product,hsn}) => quoteLines.push({sku:product.code,name:product.name,hsn,count,
           cents:Math.round(product.price*100),circuit:read(form,"circuit"),unit:estimateUnit(product)}));
         quoteDrafts.set(projectId,draft);
         render();
@@ -2900,7 +2911,8 @@ function mountRegister(root) {
   }
 
   function documentHTML(doc) {
-    const template = doc.invoice ? window.retinaEstimateFormat : window.retinaEstimateWithoutSupplied;
+    const base = window.retinaEstimateFormat;
+    const template = doc.invoice || !base ? base : {...base,head:base.head.replace("QUANTITY SUPPLIED","HSN")};
     if (!template) throw Error("Estimate format could not load. Reload Retina and try again.");
     const format = (html, fields) => html.replace(/\{\{(\w+)\}\}/g, (_, field) => esc(fields[field] ?? ""));
     const stamp = doc.invoice?.createdAt || doc.issued?.issuedAt;
@@ -2912,7 +2924,7 @@ function mountRegister(root) {
       4:item.sku,5:item.configuration?.led ? "LED " + item.configuration.led : "",
       6:item.specs?.country,9:item.specs?.finish,10:item.specs?.ip,
       11:item.specs?.watts,12:item.specs?.beam,13:item.specs?.cct,
-      14:item.configuration?.driver,16:doc.invoice ? item.count.toFixed(2) : item.count + " " + estimateUnit(item),19:money(item.cents / 100),20:money(item.count * item.cents / 100)})).join("");
+      14:item.configuration?.driver,16:doc.invoice ? item.count.toFixed(2) : item.count + " " + estimateUnit(item),17:doc.invoice ? "" : item.hsn,19:money(item.cents / 100),20:money(item.count * item.cents / 100)})).join("");
     const footer = doc.invoice ? `<div style="padding:16px;font:14px Arial"><p>Dispatch ${esc(doc.invoice.dispatchId)} · ${esc(doc.invoice.dispatchRef)}</p>
       ${doc.invoice.salesOrderRef ? `<p>Sales order ${esc(doc.invoice.salesOrderRef)}</p>` : ""}
       <p>${esc(doc.invoice.note || "")}</p><p>Advance applied · ${esc(money(doc.invoice.advanceCents / 100))}</p><p>Balance before tax · ${esc(money(invoiceBalance(doc.invoice) / 100))}</p></div>` : "";
@@ -2952,13 +2964,15 @@ function mountRegister(root) {
     const actions = doc ? btn("Edit " + label,invoices ? "invoice-edit" : "estimate-edit",key) +
       btn("Send " + label,"billing-send",key) + (!invoices ? btn(linked ? "View Invoice" : "Convert to Invoice","billing-convert",key) : "") +
       btn("Print / Save PDF","billing-print") + (invoices || !doc.estimate.payment ? btn(invoices ? "Record Payment" : "Confirm & Release Sales Order","billing-payment",key) : "") : "";
+    const deleteEstimate = doc?.estimate && !doc.estimate.payment && !doc.estimate.salesOrder && !linked
+      ? btn("Delete Estimate","estimate-delete",key) : "";
     const history = doc?.estimate?.versions?.length > 1 ? doc.estimate.versions.map(version => btn(estimateVersion(version),"billing-select",doc.id + ":" + version.revision,doc.issued === version ? "primary" : "")).join("") : "";
     const status = doc?.estimate?.payment ? (doc.estimate.salesOrder ? "Released · " + doc.estimate.salesOrder.ref : "Advance recorded") : doc?.invoice ? doc.invoice.status || "Draft" : latest ? "Issued" : "Draft";
     return `<div class="billing-heading">` + heading("",invoices ? "Invoices" : "Estimates","") + "</div>" +
       `<section class="billing-workspace"><div class="billing-detail">${doc ? `<header><strong>${esc(doc.title)}</strong><small>${esc(doc.invoice?.id || doc.estimate.ref)} · ${esc(status)}</small></header>
-      <nav class="row billing-toolbar" aria-label="${label} actions">${actions}</nav>
+      <nav class="row billing-toolbar" aria-label="${label} actions">${actions}${deleteEstimate}</nav>
       <div class="billing-paper"><iframe id="billing-preview" title="${label} document" srcdoc="${esc(documentHTML(doc))}"></iframe></div>` : empty("No " + label.toLowerCase() + "s yet.")}</div>
-      ${list || !invoices ? `<nav class="billing-tabs" aria-label="${label} list">${list}${!invoices ? btn("+ New Estimate","estimate-new") : ""}${history}</nav>` : ""}</section>`;
+      ${list || !invoices ? `<nav class="billing-tabs" aria-label="${label} list">${list}${!invoices ? '<button type="button" class="btn estimate-plus" data-action="estimate-new" aria-label="New estimate" title="New estimate">+</button>' : ""}${history}</nav>` : ""}</section>`;
   }
 
   async function saveEstimate(action, estimate) {
@@ -3021,7 +3035,7 @@ function mountRegister(root) {
     const specs = Object.fromEntries(["country","finish","ip","watts","beam","cct"].map(key =>
       [key, product.specs?.[key] || product[key] || ""]).filter(([,value]) => value));
     const sku = product.code;
-    return {sku,name:product.name,variant,configuration,specs,unit:estimateUnit(product),price:product.price,
+    return {sku,name:product.name,hsn:product.hsn || "",variant,configuration,specs,unit:estimateUnit(product),price:product.price,
       search:[sku,product.name,variant,product.spec].filter(Boolean).join(" ").toLowerCase()};
   }
 
@@ -3036,13 +3050,14 @@ function mountRegister(root) {
       const id = index++;
       rowItems.set(String(id),{...item,unit:estimateUnit(item)});
       return `<tr data-estimate-row="${id}">
-        <td><label>Product or variant<input type="search" name="sku${id}" data-estimate-search autocomplete="off" required
+        <td><label><span class="estimate-sr-only">Product or variant</span><input type="search" name="sku${id}" data-estimate-search autocomplete="off" required
           placeholder="Search name, SKU or variant" value="${esc(item.sku || "")}"></label>
           <div class="estimate-matches" hidden></div><small data-estimate-product>${esc([item.name,item.variant].filter(Boolean).join(" · "))}</small></td>
         <td><span data-estimate-specs>${esc(Object.values(item.specs || {}).filter(Boolean).join(" · ") || "—")}</span>
           <small>${sourceLocation(item)} ${item.lengthMm ? cutLength(item) : ""}</small></td>
-        <td>${input("count"+id,"Quantity",item.count ?? 1,"number","required min='1' max='1000000' step='1'")}
-          ${options("unit"+id,"Unit",[["pcs","Pieces (pcs)"],["m","Metres (m)"]],estimateUnit(item))}</td>
+        <td><input name="hsn${id}" aria-label="HSN" inputmode="numeric" pattern="[0-9]{1,12}" maxlength="12" required value="${esc(item.hsn || "")}"></td>
+        <td class="estimate-qty"><div>${input("count"+id,"Quantity",item.count ?? 1,"number","required min='1' max='1000000' step='1'")}
+          ${options("unit"+id,"Unit",[["pcs","pcs"],["m","m"]],estimateUnit(item))}</div></td>
         <td>${billingPrice(id,item.cents ? item.cents / 100 : "")}</td>
         <td><button class="btn mini" type="button" data-remove-estimate-row aria-label="Remove product row">Remove</button></td></tr>`;
     };
@@ -3052,7 +3067,7 @@ function mountRegister(root) {
       (!estimate && !output && project.length ? `<label>Existing project (optional)<select name="project">
         <option value="">Enter project name below</option>${project.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>` : "") +
       input("name","Project name",output?.projectName || estimate?.name,"text","required maxlength='120'") +
-      grid(["Product / variant","Specifications","Quantity / unit","Unit price",""],items.map(row).join("")) +
+      grid(["Product / variant","Specifications","HSN","Quantity / unit","Unit price",""],items.map(row).join("")) +
       '<button type="button" class="btn" data-add-estimate-row>+ Add Row</button>',
       form => {
         const lines = [...rowItems].map(([id,item]) => {
@@ -3060,7 +3075,7 @@ function mountRegister(root) {
           if (sku.toUpperCase() !== (item.sku || "").toUpperCase())
             throw Error("Select a matching product or variant from the results.");
           const untaxed = number(read(form,"price"+id),100);
-          return {...item,count:number(read(form,"count"+id),1),unit:required(form,"unit"+id),cents:untaxed};
+          return {...item,hsn:required(form,"hsn"+id),count:number(read(form,"count"+id),1),unit:required(form,"unit"+id),cents:untaxed};
         });
         if (!lines.length) throw Error("Add at least one product.");
         return saveEstimate(draft ? (estimate ? "estimateEdit" : "estimateSave") : "estimateIssue",
@@ -3112,6 +3127,7 @@ function mountRegister(root) {
       rowItems.set(id,{...existing,...product});
       form.elements["sku"+id].value = product.sku;
       form.elements["unit"+id].value = product.unit;
+      form.elements["hsn"+id].value = product.hsn;
       form.elements["price"+id].value = price > 0 ? price : "";
       tr.querySelector("[data-estimate-product]").textContent = [product.name,product.variant].filter(Boolean).join(" · ");
       tr.querySelector("[data-estimate-specs]").textContent = Object.values(product.specs).join(" · ") || "—";
@@ -3443,6 +3459,16 @@ function mountRegister(root) {
       const tabs = root.querySelector(".billing-tabs");
       const active = [...(tabs?.querySelectorAll("button") || [])].find(button => button.dataset.id === key);
       if (active) tabs.scrollLeft = active.offsetLeft - tabs.offsetLeft;
+    },
+    "estimate-delete": key => {
+      const doc = selectedDocument(key);
+      if (!doc?.estimate) return;
+      modal("Delete Estimate", `<p>Delete ${esc(doc.estimate.ref)} · ${esc(doc.estimate.name)} and its revisions?</p>`,
+        async () => {
+          await saveEstimate("estimateDelete",{id:doc.id});
+          estimateSelection = "";
+          render();
+        },"Delete Estimate");
     },
     "estimate-new": () => reviseEstimate(null,null,true),
     "estimate-edit": key => {

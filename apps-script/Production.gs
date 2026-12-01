@@ -8,7 +8,7 @@ function productionRegister_(input) {
   var chunkSize = 40000;
   var chunkCount = 30;
   var fieldCount = 3 + chunkCount;
-  var salesMutation = ['estimateSave','estimateIssue','estimatePayment','estimateEdit','invoiceEdit','invoicePayment','salesProjectCreate'].indexOf(input.action) !== -1;
+  var salesMutation = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit','invoicePayment','salesProjectCreate'].indexOf(input.action) !== -1;
   var isSave = input.action === 'productionSave' || salesMutation;
   var encoded = '';
   if (isSave && !salesMutation) {
@@ -135,6 +135,16 @@ function retinaEstimateMutation_(state, input) {
   }
   state.estimates = state.estimates || [];
   var existing = state.estimates.find(function(row) { return row.id === data.id; });
+  if (input.action === 'estimateDelete') {
+    if (!existing) return null;
+    if (existing.payment || existing.salesOrder ||
+        (state.invoices || []).some(function(row) { return row.estimateId === existing.id; }) ||
+        (state.productionSheets || []).some(function(row) { return row.estimateId === existing.id; }))
+      throw Error('This estimate is linked to a payment, invoice, or production order.');
+    state.estimateSequence = nextRetinaEstimateSequence_(state) - 1;
+    state.estimates = state.estimates.filter(function(row) { return row.id !== existing.id; });
+    return null;
+  }
   if (input.action === 'estimateSave' || input.action === 'estimateIssue' || input.action === 'estimateEdit') {
     if (input.action === 'estimateEdit' && (!existing || existing.versions && existing.versions.length)) throw Error('Only drafts can be edited without issuing a revision.');
     if (existing && existing.payment) throw Error('A released estimate cannot be revised.');
@@ -148,6 +158,8 @@ function retinaEstimateMutation_(state, input) {
       var sku = String(item && item.sku || '').trim().toUpperCase();
       if (!sku || sku.length > 100 || !Number.isSafeInteger(item.count) || item.count < 1 || item.count > 1000000 ||
           !Number.isSafeInteger(item.cents) || item.cents < 1 || item.cents > 100000000) throw Error('Each estimate line needs a SKU, quantity and unit price.');
+      var hsn = String(item.hsn || '').trim();
+      if (!/^\d+$/.test(hsn) || hsn.length > 12) throw Error('Enter a numeric HSN for every estimate line.');
       var kind = item.kind === 'Linear' ? 'Linear' : 'Basic';
       if (kind === 'Linear' && (!Number.isSafeInteger(item.lengthMm) || item.lengthMm < 1 || item.lengthMm > 1000000))
         throw Error('Every linear line needs a valid cut length in millimetres.');
@@ -161,12 +173,13 @@ function retinaEstimateMutation_(state, input) {
         return result;
       },{});
       return {sku:sku,name:String(item.name || "").slice(0,160),configuration:configuration,
-        unit:item.unit === 'm' ? 'm' : 'pcs',variant:String(item.variant || '').slice(0,160),specs:specs,
+        unit:item.unit === 'm' ? 'm' : 'pcs',hsn:hsn,variant:String(item.variant || '').slice(0,160),specs:specs,
         count:item.count,cents:item.cents,kind:kind,lengthMm:kind === 'Linear' ? item.lengthMm : null,
         sourceArticle:String(item.sourceArticle || '').slice(0,100),circuit:String(item.circuit || '').slice(0,100),
         floor:String(item.floor || '').slice(0,100),zone:String(item.zone || '').slice(0,100)};
     });
-    var estimate = existing || {id:data.id,ref:'EST-' + String(state.estimates.length + 1).padStart(4,'0'),versions:[]};
+    var nextSequence = nextRetinaEstimateSequence_(state);
+    var estimate = existing || {id:data.id,ref:'EST-' + String(nextSequence).padStart(4,'0'),versions:[]};
     var source = data.source || existing && existing.source || {};
     if (existing && existing.source && existing.source.projectId && source.projectId !== existing.source.projectId)
       throw Error('Use technical output from the same project when issuing a revision.');
@@ -181,7 +194,7 @@ function retinaEstimateMutation_(state, input) {
       estimate.versions = versions;
       versions.push({version:versions.length+1,revision:versions.length,issuedAt:new Date().toISOString(),name:name,items:items,source:estimate.source});
     }
-    if (!existing) state.estimates.push(estimate);
+    if (!existing) { state.estimateSequence = nextSequence; state.estimates.push(estimate); }
     return estimate;
   }
   if (!existing) throw Error('Estimate not found.');
@@ -234,4 +247,11 @@ function retinaEstimateMutation_(state, input) {
   existing.salesOrder = order;
   existing.payment = {reference:reference,cents:data.cents,receivedAt:now,revision:issued.revision};
   return existing;
+}
+
+function nextRetinaEstimateSequence_(state) {
+  return (state.estimates || []).reduce(function(highest,row) {
+    var match = /^EST-(\d+)$/i.exec(row.ref || '');
+    return match ? Math.max(highest, Number(match[1])) : highest;
+  },state.estimateSequence || 0) + 1;
 }
