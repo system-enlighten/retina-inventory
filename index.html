@@ -857,7 +857,7 @@ function mountRegister(root) {
     return d;
   }
 
-  let db = newRegister(false), revision = 0, loaded = false, canWrite = false, canReceive = false, canRequest = false, canPurchase = false, canDispatch = false, canBill = false, canSeed = false, saving = false;
+  let db = newRegister(false), revision = 0, loaded = false, canWrite = false, canWarehouse = false, canAssemble = false, canReceive = false, canRequest = false, canPurchase = false, canDispatch = false, canBill = false, canAccounts = false, canSales = false, enlightenConnected = false, canSeed = false, saving = false;
   let productionLoad = null, catalogueLoad = null, departmentError = "";
 
   async function productionRequest(action, details = {}) {
@@ -897,6 +897,8 @@ function mountRegister(root) {
       housingBomMaster = result.housingBomMaster || {};
       housingSupplierAliases = result.housingSupplierAliases || null;
       canWrite = result.canWrite;
+      canWarehouse = Boolean(result.canWarehouse ?? result.canWrite);
+      canAssemble = Boolean(result.canAssemble ?? result.canWrite);
       canReceive = result.canReceive;
       canPurchase = result.canPurchase;
       canRequest = result.canRequest;
@@ -904,6 +906,9 @@ function mountRegister(root) {
       requestHistoryNote = result.purchaseHistoryNote || "";
       canDispatch = result.canDispatch;
       canBill = result.canBill;
+      canAccounts = Boolean(result.canAccounts ?? result.canBill);
+      canSales = Boolean(result.canSales ?? result.canBill);
+      enlightenConnected = Boolean(result.enlightenConnected);
       canSeed = result.canSeed;
       loaded = true;
       if (!find(db.tables, selected)) selected = db.tables[0]?.id;
@@ -929,7 +934,7 @@ function mountRegister(root) {
 
   const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Sales Analysis", "Sales POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "Maintenance & After-Sales", "Bills", "Product Onboarding", "Purchase Orders", "General Purchase Requests"];
   const departments = [
-    {id:"manufacturing", name:"Manufacturing Operations", scope:"Workshop, inventory, BOMs and R&D", pages:[0,13,1,2,20,3,5,6,12]},
+    {id:"manufacturing", name:"Manufacturing Operations", scope:"Workshop, inventory, BOMs and R&D", pages:[0,13,1,2,20,3,5,16,6,12]},
     {id:"marketing", name:"Marketing", scope:"Campaigns and brand materials", pages:[3]},
     {id:"sales", name:"Sales & Distribution", scope:"Billing, distribution and after-sales service", pages:[11,17,8,19,9,10,18,3,5]},
     {id:"purchase", name:"Purchase & Supply Chain", scope:"Suppliers, purchasing and receiving", pages:[1,21,22,14,15,16]},
@@ -1455,11 +1460,7 @@ function mountRegister(root) {
     return Boolean(find(data.estimates || [],sheet.estimateId)?.productionUpload);
   }
 
-  async function readTechnicalOutput(file) {
-    if (!file?.size || file.size > 1000000) throw Error("Select an Enlighten JSON export under 1 MB.");
-    let output;
-    try { output = JSON.parse(await file.text()); }
-    catch { throw Error("This file is not a valid Enlighten JSON export."); }
+  function validateTechnicalOutput(output) {
     if (output?.schema !== "enlighten-retina-v1" || typeof output.projectId !== "string" || !output.projectId.trim() ||
         !Array.isArray(output.items) || !output.items.length || output.items.length > 300 ||
         output.items.some(item => typeof item?.sku !== "string" || !item.sku.trim() ||
@@ -1471,6 +1472,14 @@ function mountRegister(root) {
     return {projectId:field(output.projectId),version:field(output.technicalVersion),
       items:output.items.map(item => ({sku:field(item.sku),kind:item.kind,count:item.count,
         lengthMm:item.kind === "Linear" ? item.lengthMm : null,circuit:field(item.circuit),floor:field(item.floor),zone:field(item.zone)}))};
+  }
+
+  async function readTechnicalOutput(file) {
+    if (!file?.size || file.size > 1000000) throw Error("Select an Enlighten JSON export under 1 MB.");
+    let output;
+    try { output = JSON.parse(await file.text()); }
+    catch { throw Error("This file is not a valid Enlighten JSON export."); }
+    return validateTechnicalOutput(output);
   }
 
   function editableProductionOrder(data,id) {
@@ -1528,9 +1537,23 @@ function mountRegister(root) {
   function productionSheetsPage() {
     const sheets = (db.productionSheets || []).filter(sheet => (sheet.kind === "Linear" ? "Linear" : "Basic") === productionKind);
     const reviews = (db.estimates || []).filter(estimate => estimate.productionUpload);
+    const releasedOrders = (db.estimates || []).filter(estimate => estimate.payment &&
+      !(db.productionSheets || []).some(sheet => sheet.estimateId === estimate.id && sheet.status !== "Draft"));
     const tabs = ["Basic","Linear"].map(kind => btn(kind + " Production Sheet","production-kind",kind,productionKind === kind ? "primary" : "")).join("");
-    return stockOrdersPanel("Production") + heading("", "Production Sheets", "Upload the Enlighten technical table, map Retina codes, and finalize the sheets before assigning a workbench.",
-      canWrite ? btn("Upload Enlighten Output","production-upload","","primary") : "") +
+    return stockOrdersPanel("Production") + heading("", "Production Sheets", "Transfer technical tables from Enlighten, map Retina codes, verify multi-level BOM stock, and assign workbenches.",
+      canWrite ? btn("Pull from Enlighten","enlighten-pull-order",releasedOrders[0]?.id || "","primary") + " " + btn("Upload Enlighten Output","production-upload","","") : "") +
+      (releasedOrders.length ? panel("", "Released Sales Orders · Ready for Technical Transfer",
+        grid(["Sales order","Project","Advance received","Enlighten transfer","Actions"], releasedOrders.map(estimate => {
+          const ref = estimate.salesOrder?.ref || estimate.ref;
+          const status = estimate.productionUpload ? "Mapping review pending"
+            : estimate.productionSource ? "Synced · " + (estimate.productionSource.version || "v1")
+            : "Awaiting transfer";
+          return `<tr><th scope="row">${esc(ref)}</th><td>${esc(estimate.name)}</td>
+            <td>${money(estimate.payment.cents / 100)}</td><td>${esc(status)}</td>
+            <td>${canWrite ? (estimate.productionUpload ? btn("Map & Review","production-review",estimate.id,"primary mini") + " " : "") +
+              btn(enlightenConnected ? "Pull from Enlighten" : "Pull / Sync Enlighten","enlighten-pull-order",estimate.id,"mini") + " " +
+              btn("Upload JSON","production-upload",estimate.id,"mini") : "—"}</td></tr>`;
+        }).join(""))) : "") +
       (reviews.length ? panel("", "Awaiting mapping review", reviews.map(estimate =>
         `<div class="row between line"><strong>${esc(estimate.name)} · ${esc(estimate.salesOrder?.ref || estimate.ref)}</strong>
          ${canWrite ? btn("Map & Review","production-review",estimate.id) : ""}</div>`).join("")) : "") +
@@ -1560,20 +1583,57 @@ function mountRegister(root) {
     });
   }
 
-  function sheetMaterialCheck(data,sheet) {
-    const required = new Map(), available = new Map();
-    for (const line of sheet.lines) {
-      for (const [sku,qty] of Object.entries(line.recipe || {})) {
-        required.set(sku,(required.get(sku) || 0) + qty * line.count);
+  function sheetBomRequirements(data, sheet) {
+    const required = new Map();
+    for (const line of sheet.lines || []) {
+      const registered = find(data.menu, line.dish);
+      const recipe = line.recipe || {};
+      const baseKeys = new Set(Object.keys(recipe).map(k => k.toUpperCase()));
+      for (const [sku, qty] of Object.entries(recipe)) {
+        required.set(sku, (required.get(sku) || 0) + Number(qty || 0) * Number(line.count || 0));
+      }
+      const tree = line.sourceBOM?.length ? line.sourceBOM : (registered?.bomRevision === line.bomRevision ? registered?.sourceBOM : null);
+      if (tree?.length) {
+        const walk = (nodes, mul) => {
+          for (const [sku, _name, qty, _unit, children] of nodes || []) {
+            const factor = mul * (Number(qty) || 1);
+            if (children?.length) walk(children, factor);
+            else if (sku) {
+              const code = String(sku).trim().toUpperCase();
+              const ingredient = (data.ingredients || []).find(i => i.id.toUpperCase() === code);
+              if (ingredient && !baseKeys.has(code)) {
+                required.set(ingredient.id, (required.get(ingredient.id) || 0) + factor * Number(line.count || 0));
+              }
+            }
+          }
+        };
+        walk(tree, 1);
       }
     }
-    for (const batch of data.batches) {
+    return required;
+  }
+
+  function sheetMaterialCheck(data,sheet) {
+    const required = sheetBomRequirements(data, sheet);
+    const available = new Map();
+    for (const batch of data.batches || []) {
       if (batch.left > 0 && batch.condition !== "Damaged") available.set(batch.ingredient,(available.get(batch.ingredient) || 0) + batch.left);
+    }
+    const reservedByOthers = new Map();
+    for (const other of data.productionSheets || []) {
+      if (other.id === sheet.id) continue;
+      if (["Built","Ready for FG Check-in","Ready for dispatch","Dispatched","Closed"].includes(other.status)) continue;
+      if (other.materialChallan) continue;
+      for (const [sku, qty] of sheetBomRequirements(data, other)) {
+        reservedByOthers.set(sku, (reservedByOthers.get(sku) || 0) + qty);
+      }
     }
     return [...required].map(([sku,qty]) => {
       const item = find(data.ingredients,sku);
       const onHand = item ? available.get(sku) || 0 : 0;
-      return {sku,name:item?.name || sku,unit:item?.unit || "",qty,onHand,short:Math.max(0,qty-onHand)};
+      const reserved = reservedByOthers.get(sku) || 0;
+      const free = Math.max(0, onHand - reserved);
+      return {sku,name:item?.name || sku,unit:item?.unit || "",qty,onHand,reserved,free,short:Math.max(0,qty-free)};
     });
   }
 
@@ -1623,15 +1683,37 @@ function mountRegister(root) {
 
   function productionPurchasesPage() {
     const requests = db.productionPurchaseRequests || [];
+    const orders = db.purchaseOrders || [];
     const display = value => Number.isFinite(value) ? priced(value) : "—";
-    return heading("", "Production Purchases", "Drafts raised from shortages on production sheets and stockroom orders.") + stockOrdersPanel("Purchase") +
-      (requests.length ? requests.slice().reverse().map(draft => panel("",esc(draft.ref + " · " + draft.sheetRef),
-        grid(["SKU","Material","Unit","Required","On hand at check","To purchase","Last Purchase Price","Avg. Price"],draft.lines.map(line => {
-          const stats = componentPurchaseEntries(db, line.sku);
-          return `<tr><th scope="row">${esc(line.sku)}</th><td>${esc(line.name)}</td><td>${esc(line.unit)}</td>
-          <td>${esc(line.qty)}</td><td>${esc(line.onHand)}</td><td>${esc(line.short)}</td>
-          <td>${display(stats.last)}</td><td>${display(stats.average)}</td></tr>`;
-        }).join("")))).join("") :
+    const statusFor = (draft, po) => {
+      if (draft.status === "Material Available") return "Material Available";
+      const sheet = find(db.productionSheets || [], draft.sheetId);
+      if (sheet && !sheetMaterialCheck(db, sheet).some(r => r.short > 0)) return "Material Available";
+      if (po) {
+        if (po.status === "Released") {
+          const awaitingCheckin = (db.pendingPurchaseReceipts || []).some(row => row.po === po.ref);
+          return awaitingCheckin ? "Awaiting Warehouse Check-in" : "PO Released";
+        }
+        return "PO Draft";
+      }
+      return draft.status || "Requested";
+    };
+    return heading("", "Production Purchases", "Shortage purchase requests raised from multi-level BOM checks on production sheets.") + stockOrdersPanel("Purchase") +
+      (requests.length ? requests.slice().reverse().map(draft => {
+        const po = draft.poId ? orders.find(o => o.id === draft.poId) : orders.find(o => (o.prRefs || []).includes(draft.ref));
+        const st = statusFor(draft, po);
+        const actionsBar = `<div class="row between line"><span class="draft">${esc(st)}${po ? " · " + esc(po.ref) : ""}</span><div>${
+          po ? btn("View PO · " + po.ref, "purchase-order-select", po.id, "mini")
+            : (canPurchase ? btn("Create Purchase Order", "pr-create-po", draft.ref, "primary mini") : "")
+        } ${draft.sheetId ? btn("Open Sheet", "production-sheet", draft.sheetId, "mini") : ""}</div></div>`;
+        return panel("", esc(draft.ref + " · " + draft.sheetRef + " · " + st), actionsBar +
+          grid(["SKU","Material","Unit","Required","On hand at check","To purchase","Last Purchase Price","Avg. Price"], draft.lines.map(line => {
+            const stats = componentPurchaseEntries(db, line.sku);
+            return `<tr><th scope="row">${esc(line.sku)}</th><td>${esc(line.name)}</td><td>${esc(line.unit)}</td>
+              <td>${esc(line.qty)}</td><td>${esc(line.onHand)}</td><td>${esc(line.short)}</td>
+              <td>${display(stats.last)}</td><td>${display(stats.average)}</td></tr>`;
+          }).join("")));
+      }).join("") :
         empty("No production purchase drafts yet."));
   }
 
@@ -1754,10 +1836,10 @@ function mountRegister(root) {
     const check = (current ? `<div class="row between"><small>${esc(floorAreaLabel(current.area))} · ${current.seats} Tech Stations · ${manufacturingStatus(current)}</small>${btn("Edit bench", "table", current.id, "mini")}</div>` : "") +
       (lines ? `${lines}${kotControls(current)}<div class="row between total line"><span>${current.jobType === "Mock-up" ? "Mock-up" : "Total value"}</span><span>${current.jobType === "Mock-up" ? "—" : money(total(current.lines))}</span></div>
         ${shortage ? `<p class="error"><b>Component shortage:</b> ${esc(shortage)}</p>` : ""}
-        ${canWrite ? current.builtAt ? btn("Workshop checkout", "checkout", current.id, "primary")
-          : !current.materialIssue && !shortage && manufacturingStatus(current) === "In production" ? btn("Warehouse checkout", "warehouse-issue", current.id, "primary")
-          : current.materialIssue && !current.workshopReceivedAt ? btn("Workshop check-in","workshop-receive",current.id,"primary")
-          : current.workshopReceivedAt && manufacturingStatus(current) === "In production" ? btn("Mark assembly complete", "mark-built", current.id, "primary") : "" : ""}
+        ${current.builtAt ? (canAssemble ? btn("Assembly checkout → Warehouse FG", "checkout", current.id, "primary") : '<span class="draft">Awaiting Assembly checkout</span>')
+          : !current.materialIssue && !shortage && manufacturingStatus(current) === "In production" ? (canWarehouse ? btn("Warehouse checkout", "warehouse-issue", current.id, "primary") : '<span class="draft">Awaiting Warehouse component checkout</span>')
+          : current.materialIssue && !current.workshopReceivedAt ? (canAssemble ? btn("Assembly check-in","workshop-receive",current.id,"primary") : '<span class="draft">Awaiting Assembly check-in</span>')
+          : current.workshopReceivedAt && manufacturingStatus(current) === "In production" ? (canAssemble ? btn("Mark assembly complete", "mark-built", current.id, "primary") : '<span class="draft">Assembly in progress</span>') : ""}
         ${current.materialIssue ? btn("Material challan · " + current.materialIssue.ref,"material-challan",current.materialIssue.id,"mini") : ""}` :
         empty("Assign the next ready sheet from Up for Production.") + kotControls(current));
 
@@ -2810,6 +2892,8 @@ function mountRegister(root) {
       stats([["Luminaires buildable", capacities.filter(c => c.portions > 0).length], ["Low-stock alerts", low], ["Total Batches", active.length], ["Components listed", db.ingredients.length]]) +
       purchaseReceiptGrid() +
       actualStockPanel() +
+      warehouseFgInboxPanel() +
+      pickupsPanel() +
       panel("02A", "Products", productCards([...ingredients.filter(item => item.group !== "Assembled"), ...legacyCards(ingredients, true), ...assembled])) +
       stockOrdersPanel() +
       panel("02B", "Storage Map & Named Racks", storageMap(active)) +
@@ -3286,30 +3370,80 @@ function mountRegister(root) {
       const invoice = (db.invoices || []).filter(row => row.estimateId === estimate.id);
       const paid = estimate.payment.cents + sum(invoice.flatMap(row => (row.payments || []).map(payment => payment.cents)));
       const tax = estimateGst(version.items,version.gstMode);
+      const unpaid = invoice.find(row => row.status === "Issued" && invoiceBalance(row) > 0);
+      const lastFollowUp = unpaid?.followUps?.at(-1);
       return `<tr><th scope="row">${esc(estimate.salesOrder.ref)}</th><td>${esc(estimate.name)}</td>
         <td>${money(tax.subtotal/100)}</td><td>${money(sum(tax.totals)/100)}</td><td>${money(tax.total/100)}</td>
         <td>${money(paid/100)}</td><td>${money(Math.max(0,tax.total-paid)/100)}</td>
-        <td>${invoice.map(row => btn(row.id,"billing-select",row.id + ":invoice","mini")).join(" ") || "—"}</td><td>${btn("View bill","view-retina-bill",estimate.id,"mini")}</td></tr>`;
+        <td>${invoice.map(row => btn(row.id,"billing-select",row.id + ":invoice","mini")).join(" ") || "—"}</td>
+        <td>${lastFollowUp ? esc([lastFollowUp.channel, lastFollowUp.nextDate ? "Next " + lastFollowUp.nextDate : "", lastFollowUp.note].filter(Boolean).join(" · ")) : unpaid ? "Pending follow-up" : "—"}</td>
+        <td>${btn("View bill","view-retina-bill",estimate.id,"mini")} ${unpaid && (canSales || canAccounts) ? btn("Follow-Up","invoice-followup",unpaid.id,"mini") : ""} ${unpaid && canAccounts ? btn("Record Payment","billing-payment",unpaid.id + ":invoice","primary mini") : ""}</td></tr>`;
     }).join("");
-    return heading("","Bills","Full sale value and collections by sales order.") +
-      (rows ? grid(["Sales order","Project","Taxable amount","GST","Bill total","Received","Balance","Invoices",""],rows) : empty("No released sales orders yet."));
+    const issuedUnpaid = (db.invoices || []).filter(inv => inv.status === "Issued" && invoiceBalance(inv) > 0);
+    const followUpPanel = panel("", "Payment Follow-Up Queue (Sales & Accounts)", issuedUnpaid.length ?
+      grid(["Invoice","Sales Order","Project","Total","Balance","Follow-ups","Actions"], issuedUnpaid.map(inv => {
+        const last = inv.followUps?.at(-1);
+        return `<tr><th scope="row">${esc(inv.id)}</th><td>${esc(inv.salesOrderRef || "—")}</td><td>${esc(inv.project || "—")}</td>
+          <td>${money((inv.totalCents || 0)/100)}</td><td>${money(invoiceBalance(inv)/100)}</td>
+          <td>${last ? esc(last.channel + " (" + last.at.slice(0,10) + "): " + last.note + (last.nextDate ? " · Next " + last.nextDate : "")) : "None logged"}</td>
+          <td>${(canSales || canAccounts) ? btn("Log Follow-Up","invoice-followup",inv.id,"mini") : ""} ${canAccounts ? btn("Record Payment","billing-payment",inv.id + ":invoice","primary mini") : ""}</td></tr>`;
+      }).join("")) : empty("No unpaid issued invoices."));
+    return heading("","Bills","Full sale value, GST collections, and Sales payment follow-ups by sales order.") +
+      followUpPanel +
+      (rows ? panel("","Sales Order Collection Summary", grid(["Sales order","Project","Taxable amount","GST","Bill total","Received","Balance","Invoices","Latest Follow-Up",""],rows)) : empty("No released sales orders yet."));
+  }
+
+  function warehouseFgInboxPanel() {
+    const inbox = db.warehouseFgInbox || [];
+    const rows = inbox.map(order => `<tr><th scope="row">${esc(order.jobReference || order.id)}</th><td>${esc(order.table)}</td>
+      <td>${esc(order.jobType || "Sale")} · ${esc(order.checkedOutAt ? order.checkedOutAt.slice(0,10) : order.date || "")}</td>
+      <td>${(order.lines || []).map(line => `<div><b>${esc(line.code || "—")}</b> · ${esc(line.name)} · ${esc(line.count + " " + estimateUnit(line))}</div>`).join("")}</td>
+      <td>${canWarehouse ? btn("Warehouse FG Check-in","fg-checkin",order.id,"primary mini") : '<span class="draft">Awaiting Warehouse FG check-in</span>'}</td></tr>`).join("");
+    return panel("","Awaiting Warehouse Finished-Goods Check-in", rows ? grid(["Job reference","Project","Checked out","Finished items","Actions"], rows) : empty("No finished assemblies waiting for Warehouse FG check-in."));
+  }
+
+  function pickupsPanel() {
+    const pickups = (db.pickups || []).slice().reverse();
+    const rows = pickups.map(pickup => {
+      const podLink = pickup.podUrl && /^https?:\/\//i.test(pickup.podUrl) ? ` <a href="${esc(pickup.podUrl)}" target="_blank" rel="noopener">POD</a>` : "";
+      const carrier = pickup.transporter ? `${esc(pickup.transporter)}${pickup.trackingRef ? " · " + esc(pickup.trackingRef) : ""} · ${esc(pickup.recipient || "")}` : "—";
+      const delivered = pickup.receivedBy ? `Received by ${esc(pickup.receivedBy)}${podLink}` : "";
+      return `<tr><th scope="row">${esc(pickup.ref)}</th><td>${esc(pickup.project)}${pickup.salesOrderRef ? `<small>${esc(pickup.salesOrderRef)}</small>` : ""}</td>
+        <td>${esc(pickup.invoiceId)}</td>
+        <td>${esc([pickup.rack, pickup.crate].filter(Boolean).join(" / ") || "—")} · ${esc(pickup.packages || 1)} pkg.</td>
+        <td>${carrier}${delivered ? `<small>${delivered}</small>` : ""}</td>
+        <td>${esc(pickup.status)}</td>
+        <td>${canDispatch && pickup.status === "Pickup Requested" ? btn("Confirm Pickup","pickup-collect",pickup.id,"primary mini") :
+          canDispatch && pickup.status === "Picked Up" ? btn("Mark Delivered","pickup-deliver",pickup.id,"primary mini") : "—"}</td></tr>`;
+    }).join("");
+    return panel("","Pickup Requests & Deliveries", rows ? grid(["Pickup Ref","Project","Invoice","FG Rack / Crate","Carrier / Receipt","Status","Actions"], rows) : empty("Auto-generated when a Tax Invoice is issued and 100% paid."));
   }
 
   function readyDispatchPanel() {
     const rows = (db.readyDispatches || []).map(order => {
       const invoice = find(db.invoices || [],order.invoiceId);
-      const status = !invoice ? "Delivery challan required" : invoice.status !== "Issued" ? "Issue invoice" :
-        invoiceBalance(invoice) > 0 ? "Payment pending" : "Ready for preparation";
+      const pickup = (db.pickups || []).find(p => p.readyDispatchId === order.id || (invoice && p.invoiceId === invoice.id));
+      const bal = invoice ? invoiceBalance(invoice) : 0;
+      const status = order.jobType === "Mock-up" ? (order.dispatchDetails?.challan ? "Ready for dispatch" : "Delivery challan required")
+        : !invoice ? "Awaiting Accounts Tax Invoice"
+        : invoice.status !== "Issued" ? "Issue invoice · " + invoice.id
+        : bal > 0 ? "Payment pending · " + money(bal / 100)
+        : pickup ? pickup.status + " · " + pickup.ref
+        : "Paid · Pickup ready";
       const details = order.dispatchDetails;
-      const canPrepare = (canBill || canDispatch) && ["Ready for preparation","Delivery challan required"].includes(status);
+      const canPrepare = order.jobType === "Mock-up" && (canAccounts || canDispatch);
       return `<tr><th scope="row">${esc(order.jobReference || order.id)}</th><td>${esc(order.table)}</td>
         <td>${order.lines.map(line => `<div><b>${esc(line.code || "—")}</b> · ${esc(line.name)} · ${esc(line.count + " " + estimateUnit(line))}</div>`).join("")}</td>
-        <td>${details ? `${esc(details.rack)} / ${esc(details.crate)} · ${details.packages} pkg.` : "—"}</td>
-        <td>${details ? "Awaiting Warehouse dispatch" : esc(status)}</td><td>
-        ${invoice ? canBill ? btn(invoice.id,"billing-select",invoice.id + ":invoice","mini") : esc(invoice.id) : ""}
-        ${status === "Issue invoice" && canBill ? btn("Issue invoice","issue-workshop-invoice",invoice.id,"mini") : ""}
-        ${canPrepare ? btn(details ? "Edit dispatch details" : "Fill dispatch details","prepare-dispatch",order.id,"mini") : ""}
-        ${details && canDispatch ? btn("Confirm dispatch","ready-dispatch",order.id,"primary mini") : ""}</td></tr>`;
+        <td>${details ? `${esc(details.rack)} / ${esc(details.crate)} · ${details.packages} pkg.` : (order.fgRack ? `${esc(order.fgRack)} / ${esc(order.fgCrate)} · ${order.fgPackages || 1} pkg.` : "—")}</td>
+        <td>${esc(status)}</td><td>
+        ${!invoice && order.jobType !== "Mock-up" && canAccounts ? btn("Generate Tax Invoice","generate-tax-invoice",order.id,"primary mini") : ""}
+        ${invoice ? btn(invoice.id,"billing-select",invoice.id + ":invoice","mini") : ""}
+        ${invoice && invoice.status !== "Issued" && canAccounts ? btn("Issue invoice","issue-workshop-invoice",invoice.id,"primary mini") : ""}
+        ${invoice && invoice.status === "Issued" && bal > 0 && (canSales || canAccounts) ? btn("Payment Follow-Up","invoice-followup",invoice.id,"mini") : ""}
+        ${invoice && invoice.status === "Issued" && bal > 0 && canAccounts ? btn("Record Payment","billing-payment",invoice.id + ":invoice","primary mini") : ""}
+        ${canPrepare ? btn(details?.challan ? "Edit challan" : "Add delivery challan","prepare-dispatch",order.id,"mini") : ""}
+        ${pickup?.status === "Pickup Requested" && canDispatch ? btn("Confirm Pickup","pickup-collect",pickup.id,"primary mini") : ""}
+        ${(order.jobType === "Mock-up" && details && canDispatch) ? btn("Confirm dispatch","ready-dispatch",order.id,"primary mini") : ""}</td></tr>`;
     }).join("");
     return panel("","Ready for Dispatch",rows ? grid(["Job reference","Project","Finished items","Rack / crate","Status","Actions"],rows) : empty("No workshop orders are waiting."));
   }
@@ -3317,22 +3451,25 @@ function mountRegister(root) {
   function sales() {
     const totalDispatched = sum(db.sales.map(s => s.total));
     const totalUnits = sum(db.sales.flatMap(s => s.lines.map(l => l.count)));
-    const invoices = new Map((db.invoices || []).map(invoice => [invoice.dispatchId,invoice]));
+    const invoices = new Map((db.invoices || []).map(invoice => [invoice.dispatchId || invoice.readyDispatchId,invoice]));
     const rows = db.sales.slice().reverse().map(s => {
+      const inv = invoices.get(s.id) || (db.invoices || []).find(row => row.id === s.ref);
       return `<tr><td><b>${esc(s.id)}</b><small>${esc(s.date)}</small></td>
-        <td><b>${esc(s.table)}</b><small>${esc(ticketType(s))} · ${esc(s.method || "Challan")}${s.ref ? " · " + esc(s.ref) : ""}</small>${s.recipient ? `<small>${esc(s.recipient)} · ${esc(s.transport)}</small>` : ""}</td>
+        <td><b>${esc(s.table)}</b><small>${esc(ticketType(s))} · ${esc(s.method || "Challan")}${s.ref ? " · " + esc(s.ref) : ""}${s.pickupRef ? " · " + esc(s.pickupRef) : ""}</small>${s.recipient ? `<small>${esc(s.recipient)} · ${esc(s.transport)}</small>` : ""}</td>
         <td>${s.lines.map(l => `${l.count} × ${esc(l.name)}${l.circuit ? " · Circuit " + esc(l.circuit) : ""}`).join(", ")}</td>
         <td><b>${["Mock-up","Direct stock dispatch"].includes(s.jobType) ? "—" : money(s.total)}</b></td>
         <td>${s.kotIds?.length ? s.kotIds.map(id => {
           const t = find(db.kots, id);
           return t ? btn(t.ref, "kot-view", id, "mini") : "";
-        }).join(" ") : "—"}</td><td>${s.jobType === "Direct stock dispatch" ? btn("Delivery challan","direct-challan",s.id,"mini") : invoices.has(s.id) ? btn(invoices.get(s.id).status === "Issued" ? "View invoice" : "Draft invoice","dispatch-invoice",invoices.get(s.id).id,"mini") : "—"}</td></tr>`;
+        }).join(" ") : "—"}</td><td>${s.jobType === "Direct stock dispatch" ? btn("Delivery challan","direct-challan",s.id,"mini") : inv ? btn(inv.status === "Issued" ? "View invoice" : "Draft invoice","dispatch-invoice",inv.id,"mini") : "—"}</td></tr>`;
     }).join("");
 
-    return heading("06 / Dispatches & Job history", "Dispatches log", "Historical log of assembled luminaires dispatched to projects, along with deducted component records.") +
+    return heading("06 / Dispatches & Job history", "Dispatches log", "Warehouse FG check-ins, Accounts tax invoicing, Sales payment follow-ups, auto Pickup Requests, and dispatch history.") +
       stats([["Total Dispatched", money(totalDispatched)], ["Total Orders", db.sales.length], ["Luminaire Units Built", totalUnits], ["Currency", db.currency]]) +
+      warehouseFgInboxPanel() +
       readyDispatchPanel() +
-      panel("06A", "Dispatches Register", rows ? grid(["Dispatch ID &amp; Date", "Station / Project", "Luminaires Assembled", "Total Value", "Manufacturing KOT","Document"], rows) : empty("No completed dispatches yet. Open a workbench, add luminaires, and click Build &amp; Dispatch."));
+      pickupsPanel() +
+      panel("06A", "Dispatches Register", rows ? grid(["Dispatch ID &amp; Date", "Station / Project", "Luminaires Assembled", "Total Value", "Manufacturing KOT","Document"], rows) : empty("No completed dispatches yet. Open a workbench, add luminaires, and click Assembly checkout."));
   }
 
   // Tab 06: Settings & Sync
@@ -4052,10 +4189,17 @@ function mountRegister(root) {
     const latest = doc?.estimate?.versions?.at(-1);
     const linked = doc?.estimate && (db.invoices || []).find(invoice => invoice.estimateId === doc.id && invoice.issuedFromRevision === doc.issued.revision);
     const label = invoices ? "Invoice" : "Estimate";
-    const actions = doc ? btn("Edit " + label,invoices ? "invoice-edit" : "estimate-edit",key) +
-      btn("Send " + label,"billing-send",key) + (!invoices ? btn(linked ? "View Invoice" : "Convert to Invoice","billing-convert",key) : "") +
-      btn("Print / Save PDF","billing-print") + (invoices || !doc.estimate.payment ? btn(invoices ? "Record Payment" : "Confirm & Release Sales Order","billing-payment",key) : "") : "";
-    const deleteEstimate = doc?.estimate && !doc.estimate.payment && !doc.estimate.salesOrder && !linked
+    const actions = doc ? (
+      (invoices ? (canAccounts ? btn("Edit " + label,"invoice-edit",key) : "") : (canSales ? btn("Edit " + label,"estimate-edit",key) : "")) +
+      (invoices || canSales ? btn("Send " + label,"billing-send",key) : "") +
+      (!invoices ? (linked ? btn("View Invoice","billing-convert",key) : "") : "") +
+      btn("Print / Save PDF","billing-print") +
+      (invoices && doc.invoice?.totalCents != null && doc.invoice?.status !== "Issued" && canAccounts ? btn("Issue Invoice","issue-workshop-invoice",doc.invoice.id,"primary") : "") +
+      (invoices && doc.invoice?.status === "Issued" && invoiceBalance(doc.invoice) > 0 && (canSales || canAccounts) ? btn("Payment Follow-Up","invoice-followup",doc.invoice.id) : "") +
+      (invoices ? (canAccounts && invoiceBalance(doc.invoice) > 0 ? btn("Record Payment","billing-payment",key,"primary") : "")
+        : (!doc.estimate.payment && canSales ? btn("Confirm & Release Sales Order","billing-payment",key,"primary") : ""))
+    ) : "";
+    const deleteEstimate = doc?.estimate && canSales && !doc.estimate.payment && !doc.estimate.salesOrder && !linked
       ? btn("Delete Estimate","estimate-delete",key) : "";
     const history = doc?.estimate?.versions?.length > 1 ? doc.estimate.versions.map(version => btn(estimateVersion(version),"billing-select",doc.id + ":" + version.revision,doc.issued === version ? "primary" : "")).join("") : "";
     const status = doc?.estimate?.payment ? (doc.estimate.salesOrder ? "Released · " + doc.estimate.salesOrder.ref : "Advance recorded") : doc?.invoice ? doc.invoice.status || "Draft" : latest ? "Issued" : "Draft";
@@ -4383,12 +4527,64 @@ function mountRegister(root) {
         }));
     },
     "production-kind": kind => { productionKind = kind; render(); },
-    "production-upload": () => {
+    "enlighten-pull-order": async estimateId => {
+      const orders = (db.estimates || []).filter(estimate => estimate.payment &&
+        !(db.productionSheets || []).some(sheet => sheet.estimateId === estimate.id && sheet.status !== "Draft"));
+      if (!orders.length) throw Error("Release a Sales Order before pulling its technical table from Enlighten.");
+      const targetEstimate = (estimateId && find(orders, estimateId)) || orders[0];
+      const issued = targetEstimate.versions?.find(v => v.revision === targetEstimate.payment?.revision);
+      const linkedProjectId = targetEstimate.productionSource?.projectId || issued?.source?.projectId || "";
+      const transferFromEnlighten = async projectId => {
+        const res = await productionRequest("enlightenTechnicalOutput", { projectId });
+        const output = validateTechnicalOutput(res.output);
+        await update(data => {
+          const estimate = editableProductionOrder(data, targetEstimate.id);
+          estimate.productionUpload = output;
+          estimate.productionSource = { projectId: output.projectId, version: output.version };
+        });
+        actions["production-review"](targetEstimate.id);
+      };
+      if (linkedProjectId) {
+        note("Transferring technical output from Enlighten...");
+        try {
+          await transferFromEnlighten(linkedProjectId);
+          return;
+        } catch (err) {
+          if (err.status !== 404) throw err;
+        }
+      }
+      note("Loading projects from Enlighten...");
+      const res = await productionRequest("enlightenProjects");
+      const projects = res.projects || [];
+      if (!projects.length) throw Error("No projects were found in Enlighten.");
+      const cleanName = targetEstimate.name.toLowerCase();
+      const sorted = [...projects].sort((a, b) => {
+        const aHit = (a.name || "").toLowerCase().includes(cleanName) || cleanName.includes((a.name || "").toLowerCase()) ? 0 : 1;
+        const bHit = (b.name || "").toLowerCase().includes(cleanName) || cleanName.includes((b.name || "").toLowerCase()) ? 0 : 1;
+        return aHit - bHit;
+      });
+      modal("Pull from Enlighten · " + (targetEstimate.salesOrder?.ref || targetEstimate.ref),
+        `<p>Transfer current Product Technical Table output for <strong>${esc(targetEstimate.name)}</strong> directly into Retina.</p>` +
+        options("projectId", "Enlighten Project", sorted.map(p => [p.projectId, [p.projectNo, p.name, p.status].filter(Boolean).join(" · ")]), sorted[0].projectId),
+        async form => {
+          const projectId = required(form, "projectId");
+          const resOut = await productionRequest("enlightenTechnicalOutput", { projectId });
+          const output = validateTechnicalOutput(resOut.output);
+          await update(data => {
+            const estimate = editableProductionOrder(data, targetEstimate.id);
+            estimate.productionUpload = output;
+            estimate.productionSource = { projectId: output.projectId, version: output.version };
+          });
+          return () => actions["production-review"](targetEstimate.id);
+        }, "Transfer Technical Output");
+    },
+    "production-upload": preselectId => {
       const orders = (db.estimates || []).filter(estimate => estimate.payment &&
         !(db.productionSheets || []).some(sheet => sheet.estimateId === estimate.id && sheet.status !== "Draft"));
       if (!orders.length) throw Error("Release a Sales Order before uploading its technical table.");
+      const initialId = (preselectId && find(orders, preselectId)?.id) || orders[0].id;
       modal("Upload Enlighten Output",
-        options("estimateId","Sales Order",orders.map(estimate => [estimate.id,(estimate.salesOrder?.ref || estimate.ref) + " · " + estimate.name]),orders[0].id) +
+        options("estimateId","Sales Order",orders.map(estimate => [estimate.id,(estimate.salesOrder?.ref || estimate.ref) + " · " + estimate.name]),initialId) +
         '<label>Product Technical Table export<input name="transfer" type="file" accept=".json,application/json" required></label>',
         async form => {
           const id = required(form,"estimateId"), output = await readTechnicalOutput(form.get("transfer"));
@@ -4433,8 +4629,8 @@ function mountRegister(root) {
             if (!shortage.length) throw Error("Stock now covers the production sheet.");
             const drafts = data.productionPurchaseRequests ||= [];
             const existing = drafts.find(row => row.sheetId === id);
-            if (existing) existing.lines = shortage;
-            else drafts.push({ref:"PR-" + String(drafts.length+1).padStart(4,"0"),sheetId:id,sheetRef:current.ref,lines:shortage});
+            if (existing) { existing.lines = shortage; existing.status ||= "Requested"; }
+            else drafts.push({ref:"PR-" + String(drafts.length+1).padStart(4,"0"),sheetId:id,sheetRef:current.ref,status:"Requested",lines:shortage});
           });
           return () => actions["production-sheet"](id);
         },"Save draft for Purchase");
@@ -4454,9 +4650,9 @@ function mountRegister(root) {
       modal(sheet.ref + " · " + sheet.name, `<p>${esc(order.ref)} · ${esc(order.route)} · ${esc(order.priority)}</p><p>${esc(sheet.status)}${sheet.bench ? " · " + esc(sheet.bench) : ""}</p>` +
         grid(["Product / circuit","Cut length","Quantity","BOM revision","Parts required"],rows) +
         (page === 13 ? productionBomMarkup(db,sheet) : "") +
-        (materials.length ? "<h3>Stock check · Approved BOM</h3>" +
-          grid(["Stockroom SKU","Required","On hand","Short","Unit"],materials.map(row =>
-            `<tr><th scope="row">${esc(row.sku)}</th><td>${esc(row.qty)}</td><td>${esc(row.onHand)}</td><td>${esc(row.short)}</td><td>${esc(row.unit)}</td></tr>`).join("")) : "") +
+        (materials.length ? "<h3>Stock check · Multi-level BOM & Reservations</h3>" +
+          grid(["Stockroom SKU","Required","On hand","Reserved (other sheets)","Free stock","Short","Unit"],materials.map(row =>
+            `<tr><th scope="row">${esc(row.sku)}</th><td>${esc(row.qty)}</td><td>${esc(row.onHand)}</td><td>${esc(row.reserved || 0)}</td><td>${esc(row.free ?? row.onHand)}</td><td>${esc(row.short)}</td><td>${esc(row.unit)}</td></tr>`).join("")) : "") +
         (canDraftPurchase ? btn((db.productionPurchaseRequests || []).some(row => row.sheetId === id) ?
           "Update purchase draft" : "Raise purchase draft","production-purchase-draft",id) : "") +
         (pending.length ? "<h3>SKUs awaiting a unique product with an approved BOM</h3><ul>" +
@@ -4577,6 +4773,7 @@ function mountRegister(root) {
       reviseEstimate(doc.estimate,null,!doc.issued.issuedAt);
     },
     "invoice-edit": key => {
+      if (!canAccounts) throw Error("Accounts access is required to edit invoices.");
       const {invoice} = selectedDocument(key);
       const editable = invoice.totalCents == null && (!invoice.status || invoice.status === "Draft") && !invoice.payments?.length;
       const row = index => `<tr><td>${billingSku(index,"",false)}</td><td>${amount("count"+index,"Units",1)}</td>
@@ -4614,6 +4811,8 @@ function mountRegister(root) {
     },
     "billing-payment": key => {
       const {invoice,estimate,issued} = selectedDocument(key);
+      if (invoice && !canAccounts) throw Error("Accounts access is required to confirm invoice payments.");
+      if (estimate && !canSales) throw Error("Sales access is required to record advance and release a Sales Order.");
       if (invoice?.totalCents != null && invoice.status !== "Issued") throw Error("Issue the invoice before recording its final payment.");
       if (invoice && invoiceBalance(invoice) <= 0) throw Error("This invoice has no outstanding balance.");
       if (estimate && (!issued.issuedAt || issued !== estimate.versions.at(-1) || estimate.payment))
@@ -4941,10 +5140,109 @@ function mountRegister(root) {
     },
 
     "issue-workshop-invoice": id => {
+      if (!canAccounts) throw Error("Accounts access is required to issue Tax Invoices.");
       const invoice = find(db.invoices || [],id);
       if (!invoice) return;
       modal("Issue Invoice",`<p>${esc(invoice.id)} · ${esc(invoice.project)} · ${money(invoice.totalCents/100)}</p>`,
         () => saveEstimate("invoiceIssue",{id}),"Confirm billing");
+    },
+    "fg-checkin": id => {
+      if (!canWarehouse) throw Error("Warehouse access is required for Finished Goods check-in.");
+      const item = find(db.warehouseFgInbox || [], id);
+      if (!item) return;
+      modal("Warehouse FG Check-in · " + item.table,
+        `<p>${esc(item.jobReference || item.id)} · ${item.lines.map(l => esc(l.code || l.name) + " × " + l.count).join(", ")}</p>` +
+        input("rack", "FG Storage Rack No.", "") +
+        input("crate", "Crate / Carton No.", "") +
+        amount("packages", "Number of packages", 1) +
+        input("recipient", "Expected Recipient (optional)", "", "text", "maxlength='120'") +
+        input("transport", "Preferred Carrier / Note (optional)", "", "text", "maxlength='120'"),
+        form => saveEstimate("fgCheckIn", {
+          id,
+          rack: required(form, "rack"),
+          crate: required(form, "crate"),
+          packages: number(read(form, "packages"), 1),
+          recipient: read(form, "recipient"),
+          transport: read(form, "transport")
+        }), "Confirm FG Check-in");
+    },
+    "generate-tax-invoice": readyId => {
+      if (!canAccounts) throw Error("Accounts access is required to generate Tax Invoices.");
+      const order = find(db.readyDispatches || [], readyId);
+      if (!order) return;
+      modal("Generate Tax Invoice · " + order.table,
+        `<p>${esc(order.jobReference || order.id)} · ${order.lines.map(l => esc(l.code || l.name) + " × " + l.count).join(", ")}</p>` +
+        input("customerName", "Bill-to Customer / Entity", order.table, "text", "required maxlength='160'") +
+        input("customerGstin", "Customer GSTIN (optional)", "", "text", "maxlength='30'") +
+        input("billingAddress", "Billing Address (optional)", "", "text", "maxlength='400'") +
+        input("shippingAddress", "Shipping Address (optional)", "", "text", "maxlength='400'") +
+        input("note", "Invoice Note (optional)", "", "text", "maxlength='250'"),
+        async form => {
+          const res = await saveEstimate("invoiceGenerate", {
+            readyId,
+            customerName: required(form, "customerName"),
+            customerGstin: read(form, "customerGstin"),
+            billingAddress: read(form, "billingAddress"),
+            shippingAddress: read(form, "shippingAddress"),
+            note: read(form, "note")
+          });
+          if (res?.invoice?.id) {
+            invoiceSelection = res.invoice.id + ":invoice";
+          }
+        }, "Generate Tax Invoice");
+    },
+    "invoice-followup": id => {
+      if (!canSales && !canAccounts) throw Error("Sales or Accounts access is required to log payment follow-ups.");
+      const invoice = find(db.invoices || [], id);
+      if (!invoice) return;
+      const history = (invoice.followUps || []).length
+        ? "<ul>" + invoice.followUps.slice().reverse().map(f =>
+            `<li><strong>${esc(f.at?.slice(0,10) || "")} · ${esc(f.channel)}</strong> — ${esc(f.note)}${f.nextDate ? " (Next: " + esc(f.nextDate) + ")" : ""} <small>${esc(f.by || "")}</small></li>`).join("") + "</ul>"
+        : '<p class="muted">No follow-ups logged yet.</p>';
+      modal("Payment Follow-Up · " + invoice.id,
+        `<p>${esc(invoice.project)} · Outstanding ${money(invoiceBalance(invoice)/100)}</p>` +
+        history +
+        options("channel", "Follow-up channel", values(["Phone","WhatsApp","Email","In person","Other"]), "Phone") +
+        input("nextDate", "Next follow-up date (optional)", "", "date", "maxlength='10'") +
+        textArea("note", "Follow-up summary", ""),
+        form => saveEstimate("invoiceFollowUp", {
+          id,
+          channel: required(form, "channel"),
+          nextDate: read(form, "nextDate"),
+          note: required(form, "note")
+        }), "Save Follow-Up");
+    },
+    "pickup-collect": id => {
+      if (!canDispatch) throw Error("Warehouse access is required to confirm pickup.");
+      const pickup = find(db.pickups || [], id);
+      if (!pickup) return;
+      modal("Confirm Pickup · " + pickup.ref,
+        `<p>${esc(pickup.project)} · Invoice ${esc(pickup.invoiceId)} · ${esc([pickup.rack, pickup.crate].filter(Boolean).join(" / "))} (${pickup.packages || 1} pkg.)</p>` +
+        input("transporter", "Transporter / Courier / Vehicle", "", "text", "required maxlength='120'") +
+        input("trackingRef", "AWB / LR / Gate Pass No. (optional)", "", "text", "maxlength='120'") +
+        input("recipient", "Handed over to / Receiver", "", "text", "required maxlength='120'"),
+        form => saveEstimate("pickupUpdate", {
+          id,
+          status: "Picked Up",
+          transporter: required(form, "transporter"),
+          trackingRef: read(form, "trackingRef"),
+          recipient: required(form, "recipient")
+        }), "Mark Picked Up");
+    },
+    "pickup-deliver": id => {
+      if (!canDispatch) throw Error("Warehouse access is required to confirm delivery.");
+      const pickup = find(db.pickups || [], id);
+      if (!pickup) return;
+      modal("Mark Material Delivered · " + pickup.ref,
+        `<p>${esc(pickup.project)} · Carrier: ${esc(pickup.transporter || "—")}</p>` +
+        input("receivedBy", "Delivered / Signed by (optional)", "", "text", "maxlength='120'") +
+        input("podUrl", "POD / Photo Link (optional)", "", "url", "maxlength='1000'"),
+        form => saveEstimate("pickupUpdate", {
+          id,
+          status: "Delivered",
+          receivedBy: read(form, "receivedBy"),
+          podUrl: read(form, "podUrl")
+        }), "Mark Delivered");
     },
     "view-retina-bill": id => {
       const estimate = find(db.estimates || [],id);
@@ -5292,9 +5590,10 @@ function mountRegister(root) {
       note("Assembly complete. Check out the finished items from the workshop.");
     },
     checkout: id => {
+      if (!canAssemble) throw Error("Assembly access is required for assembly check-out.");
       const bench = find(db.tables,id);
       if (!bench?.builtAt) return;
-      modal("Workshop checkout", "<p>Transfer finished items to the dispatch queue.</p>" +
+      modal("Assembly checkout → Warehouse FG", "<p>Check finished luminaires out of Assembly and send them to Warehouse FG Check-in.</p>" +
         (bench.materialIssue ? "" : input("legacyChallan","Material delivery challan reference","MAT-" + uid())),
         form => update(data => {
         const current = find(data.tables,id);
@@ -5313,33 +5612,27 @@ function mountRegister(root) {
         }
         const sheet = find(data.productionSheets || [],current.productionSheetId);
         const estimate = find(data.estimates || [],sheet?.estimateId);
-        const issued = estimate?.versions?.find(version => version.revision === sheet.estimateRevision);
-        const ready = {id:uid(),date:day(),currency:data.currency,table:sheet?.name || current.name,builtAt:current.builtAt,
+        const issued = estimate?.versions?.find(version => version.revision === sheet?.estimateRevision);
+        const handover = {id:uid(),date:day(),currency:data.currency,table:sheet?.name || current.name,builtAt:current.builtAt,
+          checkedOutAt:new Date().toISOString(),
           jobType:current.jobType || "Mock-up",jobReference:current.jobReference || "",productionSheetId:sheet?.id,
+          estimateId:sheet?.estimateId || estimate?.id || "",
           lines:structuredClone(current.lines),stock:current.materialIssue?.stock || [],
           kotIds:data.kots.filter(ticket => ticket.tableId === id && ticket.checkId === current.checkId).map(ticket => ticket.id),
           total:current.jobType === "Mock-up" ? 0 : total(current.lines)};
-        if (ready.jobType !== "Mock-up") {
+        if (handover.jobType !== "Mock-up") {
           if (!estimate?.payment || !issued?.gstMode) throw Error("An issued sales order with recorded GST treatment is required.");
           const sourceFor = line => issued.items.find(item => item.sku === line.code &&
             (item.circuit || "") === (line.circuit || "")) || issued.items.find(item => item.sku === line.code);
-          const items = ready.lines.map(line => ({...line,hsn:line.hsn || sourceFor(line)?.hsn,unit:line.unit || sourceFor(line)?.unit,
+          handover.lines = handover.lines.map(line => ({...line,hsn:line.hsn || sourceFor(line)?.hsn,unit:line.unit || sourceFor(line)?.unit,
             cents:Math.round(line.price*100)}));
-          if (items.some(item => !item.hsn)) throw Error("Every finished line needs an HSN from the issued estimate.");
-          const tax = estimateGst(items,issued.gstMode);
-          const invoices = data.invoices ||= [];
-          const alreadyApplied = sum(invoices.filter(inv => inv.estimateId === estimate.id).map(inv => inv.advanceCents || 0));
-          ready.invoiceId = "INV-" + ready.id.toUpperCase();
-          invoices.push({id:ready.invoiceId,project:ready.table,estimateId:estimate.id,issuedFromRevision:issued.revision,
-            salesOrderRef:estimate.salesOrder?.ref,gstMode:issued.gstMode,subtotalCents:tax.subtotal,totalCents:tax.total,
-            advanceCents:Math.min(tax.total,Math.max(0,estimate.payment.cents-alreadyApplied)),
-            status:"Draft",createdAt:new Date().toISOString(),lines:items});
+          if (handover.lines.some(item => !item.hsn)) throw Error("Every finished line needs an HSN from the issued estimate.");
         }
-        (data.readyDispatches ||= []).push(ready);
-        if (sheet) sheet.status = "Ready for dispatch";
+        (data.warehouseFgInbox ||= []).push(handover);
+        if (sheet) sheet.status = "Ready for FG Check-in";
         for (const key of ["productionSheetId","kotSent","checkId","builtAt","jobType","jobReference","materialIssue","workshopReceivedAt"]) delete current[key];
         current.lines = [];
-      }),"Mark ready for dispatch");
+      }),"Send to Warehouse FG");
     },
 
     // Component Edit & Add
@@ -5440,7 +5733,43 @@ function mountRegister(root) {
       render();
       $("po-search")?.focus();
     },
-    "purchase-order-select": id => { purchaseSelection = id; render(); },
+    "pr-create-po": ref => {
+      if (!canPurchase) throw Error("Purchase access is required to create purchase orders.");
+      const draft = (db.productionPurchaseRequests || []).find(row => row.ref === ref);
+      if (!draft) throw Error("Purchase request not found.");
+      const existingPo = (db.purchaseOrders || []).find(o => o.id === draft.poId || (o.prRefs || []).includes(ref));
+      if (existingPo) {
+        purchaseSelection = existingPo.id;
+        page = 21;
+        render();
+        return;
+      }
+      purchaseEditor = {
+        id: uid(),
+        prRefs: [draft.ref],
+        supplier: "",
+        currency: db.currency,
+        delivery: "",
+        note: "Production shortage " + draft.ref + " · Sheet " + draft.sheetRef,
+        query: "",
+        lines: draft.lines.map(line => {
+          const item = find(db.ingredients, line.sku);
+          const stats = componentPurchaseEntries(db, line.sku);
+          return {
+            sku: line.sku,
+            name: line.name || item?.name || line.sku,
+            unit: line.unit || item?.unit || "piece",
+            qty: line.short,
+            cost: Number.isFinite(stats.last) ? String(stats.last) : "",
+            hsn: item?.hsn || "",
+            supplierSku: ""
+          };
+        })
+      };
+      page = 21;
+      render();
+    },
+    "purchase-order-select": id => { purchaseSelection = id; page = 21; render(); },
     "purchase-order-close": () => { purchaseEditor = null; render(); },
     "purchase-order-edit": id => {
       const order = find(purchaseOrders(),id);
@@ -5464,9 +5793,9 @@ function mountRegister(root) {
       if (!canPurchase || !purchaseEditor) return;
       button.disabled = true;
       try {
-        const {id,requestId,supplier,currency,delivery,note,lines} = purchaseEditor;
+        const {id,requestId,prRefs,supplier,currency,delivery,note,lines} = purchaseEditor;
         if (!lines.length) throw Error("Add at least one product or component.");
-        await productionRequest("purchaseOrderSave",{estimate:{id,requestId,supplier,currency,delivery,note,
+        await productionRequest("purchaseOrderSave",{estimate:{id,requestId,prRefs:prRefs || [],supplier,currency,delivery,note,
           lines:lines.map(line => ({sku:line.sku,qty:Number(line.qty),cents:number(line.cost,100,0),hsn:line.hsn,supplierSku:line.supplierSku}))}});
         purchaseSelection = id;
         purchaseEditor = null;

@@ -2,15 +2,57 @@
  * The production register has its own worksheet. Both the revision and all
  * data chunks are committed in one range write with the script lock held.
  */
+function retinaSideSheetConfigs_() {
+  return [
+    { sheetName: 'Retina Previous Purchases', keys: ['previousPurchases'] },
+    { sheetName: 'Retina Sales & Billing', keys: ['estimates', 'invoices', 'readyDispatches', 'pickups', 'sales'] },
+    { sheetName: 'Retina Production & Purchase', keys: ['productionSheets', 'productionPurchaseRequests', 'purchaseOrders', 'pendingPurchaseReceipts', 'warehouseFgInbox'] }
+  ];
+}
+
+function retinaReadChunkedSheet_(spreadsheet, sheetName, schema, fieldCount) {
+  var sheet = spreadsheet.getSheetByName(sheetName);
+  if (!sheet) return null;
+  var row = sheet.getRange(1, 1, 1, Math.min(fieldCount, sheet.getMaxColumns())).getValues()[0];
+  var hasData = row.some(function(cell) { return cell !== ''; });
+  if (!hasData) return null;
+  if (row[0] !== schema || !Number.isSafeInteger(row[1]) || row[1] < 1) {
+    throw Error(sheetName + ' worksheet has an unrecognized format.');
+  }
+  var chunks = row.slice(3).filter(function(cell) { return cell !== ''; });
+  if (!chunks.length || chunks.some(function(chunk) { return typeof chunk !== 'string' || chunk.slice(0, 2) !== 'j:'; })) {
+    throw Error(sheetName + ' worksheet data could not be read.');
+  }
+  var joined = chunks.map(function(chunk) { return chunk.slice(2); }).join('');
+  return { revision: row[1], data: JSON.parse(Utilities.newBlob(Utilities.base64Decode(joined)).getDataAsString('UTF-8')) };
+}
+
+function retinaWriteChunkedSheet_(spreadsheet, sheetName, schema, revision, data, chunkSize, fieldCount) {
+  var encoded = Utilities.base64Encode(JSON.stringify(data), Utilities.Charset.UTF_8);
+  if (encoded.length > chunkSize * (fieldCount - 3)) {
+    throw Error(sheetName + ' exceeds the cloud storage limit.');
+  }
+  var sheet = spreadsheet.getSheetByName(sheetName);
+  if (!sheet) sheet = spreadsheet.insertSheet(sheetName);
+  var width = sheet.getMaxColumns();
+  if (width < fieldCount) sheet.insertColumnsAfter(width, fieldCount - width);
+  var values = [schema, revision, new Date()];
+  for (var offset = 0; offset < encoded.length; offset += chunkSize) {
+    values.push('j:' + encoded.slice(offset, offset + chunkSize));
+  }
+  while (values.length < fieldCount) values.push('');
+  sheet.getRange(1, 1, 1, fieldCount).setValues([values]);
+}
+
 function productionRegister_(input) {
   var sheetName = 'Retina Production Register';
   var schema = 'RETINA_PRODUCTION_V1';
   var chunkSize = 40000;
   var chunkCount = 30;
   var fieldCount = 3 + chunkCount;
-  var salesMutation = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive', 'purchaseHistoryImport', 'purchaseHistoryLinkSku', 'purchaseHistoryDelete','invoicePayment','salesProjectCreate'].indexOf(input.action) !== -1;
+  var salesMutation = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceGenerate','invoiceEdit', 'invoiceIssue', 'invoiceFollowUp', 'fgCheckIn', 'readyDispatch', 'saveDispatchDetails', 'pickupUpdate', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive', 'purchaseHistoryImport', 'purchaseHistoryLinkSku', 'purchaseHistoryDelete','invoicePayment','salesProjectCreate'].indexOf(input.action) !== -1;
   var isSave = input.action === 'productionSave' || salesMutation;
-  var encoded = '';
+  var stateToSave = null;
   if (isSave && !salesMutation) {
     var state = input.state;
     var lists = ['tables', 'ingredients', 'batches', 'menu', 'kots', 'sales', 'activity'];
@@ -24,8 +66,7 @@ function productionRegister_(input) {
         })) {
       throw Error('Invalid production register data.');
     }
-    encoded = Utilities.base64Encode(JSON.stringify(state), Utilities.Charset.UTF_8);
-    if (encoded.length > chunkSize * chunkCount) throw Error('Production register exceeds the cloud storage limit.');
+    stateToSave = Object.assign({}, state);
   }
 
   var lock = LockService.getScriptLock();
@@ -39,6 +80,7 @@ function productionRegister_(input) {
       throw Error('Production worksheet has an unrecognized format.');
     }
     var revision = hasData ? row[1] : 0;
+    var sideConfigs = retinaSideSheetConfigs_();
     if (!isSave || salesMutation) {
       var current = null;
       if (revision) {
@@ -49,25 +91,41 @@ function productionRegister_(input) {
         var joined = chunks.map(function(chunk) { return chunk.slice(2); }).join('');
         current = JSON.parse(Utilities.newBlob(Utilities.base64Decode(joined)).getDataAsString('UTF-8'));
       }
+      if (current) {
+        sideConfigs.forEach(function(cfg) {
+          var side = retinaReadChunkedSheet_(spreadsheet, cfg.sheetName, schema, fieldCount);
+          if (side && side.data && typeof side.data === 'object') {
+            cfg.keys.forEach(function(k) {
+              if (side.data[k] !== undefined) current[k] = side.data[k];
+            });
+          }
+        });
+      }
       if (!salesMutation) return { ok: true, revision: revision, state: current };
       if (!current) current = {name:'Retina Lighting Systems',currency:'INR',tables:[],ingredients:[],batches:[],menu:[],kots:[],sales:[],activity:[]};
       var estimate = retinaEstimateMutation_(current, input);
-      encoded = Utilities.base64Encode(JSON.stringify(current), Utilities.Charset.UTF_8);
-      if (encoded.length > chunkSize * chunkCount) throw Error('Production register exceeds the cloud storage limit.');
+      stateToSave = Object.assign({}, current);
     } else if (input.revision !== revision) {
       return { ok: false, conflict: true, error: 'A newer production revision is already saved.' };
     }
-    if (!sheet) sheet = spreadsheet.insertSheet(sheetName);
-    var width = sheet.getMaxColumns();
-    if (width < fieldCount) sheet.insertColumnsAfter(width, fieldCount - width);
-    var values = [schema, revision + 1, new Date()];
-    for (var offset = 0; offset < encoded.length; offset += chunkSize) {
-      values.push('j:' + encoded.slice(offset, offset + chunkSize));
-    }
-    while (values.length < fieldCount) values.push('');
-    sheet.getRange(1, 1, 1, fieldCount).setValues([values]);
+    var nextRevision = revision + 1;
+    sideConfigs.forEach(function(cfg) {
+      var bucket = {};
+      var hasBucketData = false;
+      cfg.keys.forEach(function(k) {
+        if (stateToSave[k] !== undefined) {
+          bucket[k] = stateToSave[k];
+          if (!Array.isArray(stateToSave[k]) || stateToSave[k].length) hasBucketData = true;
+          delete stateToSave[k];
+        }
+      });
+      if (hasBucketData || spreadsheet.getSheetByName(cfg.sheetName)) {
+        retinaWriteChunkedSheet_(spreadsheet, cfg.sheetName, schema, nextRevision, bucket, chunkSize, fieldCount);
+      }
+    });
+    retinaWriteChunkedSheet_(spreadsheet, sheetName, schema, nextRevision, stateToSave, chunkSize, fieldCount);
     SpreadsheetApp.flush();
-    return { ok: true, revision: revision + 1, estimate: estimate };
+    return { ok: true, revision: nextRevision, estimate: estimate };
   } finally {
     lock.releaseLock();
   }
@@ -92,8 +150,13 @@ function retinaEstimateMutation_(state, input) {
     }
     var posted = retinaReceivePurchaseRows_(state,[Object.assign({},receipt,{room:data.room,shelf:data.shelf})]);
     state.pendingPurchaseReceipts = pending.filter(function(row) { return row.id !== data.id; });
+    retinaRefreshPurchaseRequestStatuses_(state);
     return posted;
   }
+  if (input.action === 'fgCheckIn') return retinaFgCheckIn_(state, data, input.email);
+  if (input.action === 'invoiceGenerate') return retinaInvoiceGenerate_(state, data, input.email);
+  if (input.action === 'invoiceFollowUp') return retinaInvoiceFollowUp_(state, data, input.email);
+  if (input.action === 'pickupUpdate') return retinaPickupUpdate_(state, data, input.email);
   if (input.action === 'salesProjectCreate') {
     var name = typeof data.name === 'string' ? data.name.trim() : '';
     var address = typeof data.address === 'string' ? data.address.trim() : '';
@@ -117,7 +180,9 @@ function retinaEstimateMutation_(state, input) {
     if (issuedInvoice.status !== 'Issued') {
       issuedInvoice.status = 'Issued';
       issuedInvoice.issuedAt = new Date().toISOString();
+      issuedInvoice.issuedBy = input.email;
     }
+    retinaMaybeCreatePickupRequest_(state, issuedInvoice, input.email);
     return issuedInvoice;
   }
   if (input.action === 'readyDispatch' || input.action === 'saveDispatchDetails') {
@@ -162,6 +227,16 @@ function retinaEstimateMutation_(state, input) {
     var sheet = (state.productionSheets || []).find(function(row) { return row.id === order.productionSheetId; });
     if (sheet) { sheet.status = 'Dispatched'; sheet.dispatchRef = documentRef; }
     if (invoice) { invoice.dispatchId = dispatchId; invoice.dispatchRef = documentRef; }
+    var pickup = (state.pickups || []).find(function(row) { return row.readyDispatchId === order.id && row.status === 'Pickup Requested'; });
+    if (pickup) {
+      pickup.status = 'Picked Up';
+      pickup.pickedUpAt = now.toISOString();
+      pickup.pickedUpBy = input.email;
+      pickup.transporter = transport;
+      pickup.recipient = recipient;
+      pickup.dispatchId = dispatchId;
+      (pickup.history = pickup.history || []).push({at:now.toISOString(),by:input.email,type:'Picked Up',note:transport + ' · ' + recipient});
+    }
     return dispatch;
   }
 
@@ -204,7 +279,8 @@ function retinaEstimateMutation_(state, input) {
     var received = invoice.payments.reduce(function(sum,payment) { return sum + payment.cents; },0);
     if (data.cents > (invoice.totalCents == null ? invoice.subtotalCents : invoice.totalCents) - invoice.advanceCents - received)
       throw Error('Payment exceeds the invoice balance.');
-    invoice.payments.push({reference:paymentRef,cents:data.cents,method:data.method === 'Cash' ? 'Cash' : 'Bank',receivedAt:new Date().toISOString()});
+    invoice.payments.push({reference:paymentRef,cents:data.cents,method:data.method === 'Cash' ? 'Cash' : 'Bank',receivedAt:new Date().toISOString(),recordedBy:input.email});
+    retinaMaybeCreatePickupRequest_(state, invoice, input.email);
     return invoice;
   }
   state.estimates = state.estimates || [];
@@ -421,6 +497,16 @@ function retinaPreparePurchaseRows_(state, rows, email) {
       row.po = po.ref;
     });
     state.pendingPurchaseReceipts = pending.concat(fresh);
+    fresh.forEach(function(row) {
+      if (!row.po) return;
+      var matchedPo = (state.purchaseOrders || []).find(function(order) { return order.ref === row.po; });
+      if (!matchedPo || !Array.isArray(matchedPo.prRefs)) return;
+      (state.productionPurchaseRequests || []).forEach(function(pr) {
+        if (matchedPo.prRefs.indexOf(pr.ref) !== -1 && pr.status !== 'Material Available') {
+          pr.status = 'Awaiting Warehouse Check-in';
+        }
+      });
+    });
     return {queued:fresh.length};
   }
 
@@ -437,6 +523,11 @@ function retinaPurchaseOrder_(state, input) {
     existing.status = 'Released';
     var request = (state.generalPurchaseRequests || []).find(function(row) { return row.id === existing.requestId; });
     if (request) request.status = 'PO released';
+    if (Array.isArray(existing.prRefs) && existing.prRefs.length) {
+      (state.productionPurchaseRequests || []).forEach(function(pr) {
+        if (existing.prRefs.indexOf(pr.ref) !== -1) pr.status = 'PO Released';
+      });
+    }
     existing.releasedAt = new Date().toISOString();
     existing.releasedBy = input.email;
     return existing;
@@ -452,6 +543,8 @@ function retinaPurchaseOrder_(state, input) {
   var request = requestId && (state.generalPurchaseRequests || []).find(function(row) { return row.id === requestId; });
   if (requestId && (!request || (request.orderId && request.orderId !== id))) throw Error('This request already has a purchase order or is unavailable.');
   if (request && data.lines.length !== 1) throw Error('A general request purchase order contains its requested item.');
+  var prRefs = Array.isArray(data.prRefs) ? data.prRefs.map(clean).filter(Boolean).slice(0,50)
+    : (existing && Array.isArray(existing.prRefs) ? existing.prRefs : []);
   var seen = new Set();
   var lines = data.lines.map(function(line) {
     var sku = clean(line.sku).toUpperCase(), qty = Number(line.qty), cents = Number(line.cents);
@@ -470,8 +563,17 @@ function retinaPurchaseOrder_(state, input) {
   });
   var seq = state.purchaseOrderSequence || 0;
   var order = existing || {id:id,ref:'PO-'+String(++seq).padStart(5,'0'),status:'Draft',createdAt:new Date().toISOString(),createdBy:input.email};
-  Object.assign(order,{supplier:supplier,currency:currency,delivery:delivery,note:note,lines:lines,requestId:requestId});
+  Object.assign(order,{supplier:supplier,currency:currency,delivery:delivery,note:note,lines:lines,requestId:requestId,prRefs:prRefs});
   if(request) { request.orderId=id; request.orderRef=order.ref; request.status='PO draft'; }
+  if (prRefs.length) {
+    (state.productionPurchaseRequests || []).forEach(function(pr) {
+      if (prRefs.indexOf(pr.ref) !== -1) {
+        pr.poId = id;
+        pr.poRef = order.ref;
+        pr.status = 'PO Draft';
+      }
+    });
+  }
   if (!existing) { orders.push(order); state.purchaseOrderSequence = seq; }
   state.purchaseOrders = orders;
   return order;
@@ -662,4 +764,268 @@ function retinaDeletePreviousPurchase_(state, data) {
   if (data.generalOnly && target.kind !== 'General') throw Error('Accounts can only remove general purchase records.');
   state.previousPurchases = list.filter(function(row) { return row.id !== id; });
   return { deleted:id };
+}
+
+function retinaRefreshPurchaseRequestStatuses_(state) {
+  var available = new Map();
+  (state.batches || []).forEach(function(batch) {
+    if (batch.left > 0 && batch.condition !== 'Damaged') {
+      var k = String(batch.ingredient || '').trim().toUpperCase();
+      available.set(k, (available.get(k) || 0) + Number(batch.left || 0));
+    }
+  });
+  (state.productionPurchaseRequests || []).forEach(function(pr) {
+    var covered = (pr.lines || []).every(function(line) {
+      var k = String(line.sku || '').trim().toUpperCase();
+      return (available.get(k) || 0) >= Number(line.qty || 0) - 0.000001;
+    });
+    if (covered) pr.status = 'Material Available';
+  });
+}
+
+function retinaGstTotals_(items, mode) {
+  var groups = {};
+  (items || []).forEach(function(item) {
+    var key = item.hsn || 'HSN pending';
+    groups[key] = (groups[key] || 0) + Math.round(Number(item.cents || 0) * Number(item.count || 0));
+  });
+  var rates = mode === 'local' ? [9, 9] : [18];
+  var subtotal = 0, taxTotal = 0;
+  Object.keys(groups).forEach(function(key) {
+    var taxable = groups[key];
+    subtotal += taxable;
+    rates.forEach(function(rate) { taxTotal += Math.round(taxable * rate / 100); });
+  });
+  return { subtotal:subtotal, total:subtotal + taxTotal };
+}
+
+function retinaFgCheckIn_(state, data, email) {
+  var inbox = state.warehouseFgInbox || [];
+  var item = inbox.find(function(row) { return row.id === data.id; });
+  if (!item) {
+    var existing = (state.readyDispatches || []).find(function(row) { return row.id === data.id; });
+    if (existing) return existing;
+    throw Error('Finished goods handover is not awaiting Warehouse check-in.');
+  }
+  var clean = function(value) { return String(value == null ? '' : value).trim(); };
+  var rack = clean(data.rack), crate = clean(data.crate);
+  var packages = Number(data.packages || 1);
+  if (!rack || rack.length > 120 || !crate || crate.length > 120 ||
+      !Number.isSafeInteger(packages) || packages < 1 || packages > 100000) {
+    throw Error('Enter FG Rack No., Crate / Carton No., and package count.');
+  }
+  var now = new Date().toISOString();
+  var ready = Object.assign({}, item, {
+    fgRack: rack,
+    fgCrate: crate,
+    fgPackages: packages,
+    fgCheckedInBy: email,
+    fgCheckedInAt: now,
+    dispatchDetails: {
+      rack: rack,
+      crate: crate,
+      packages: packages,
+      recipient: clean(data.recipient).slice(0,120),
+      transport: clean(data.transport).slice(0,120),
+      challan: '',
+      preparedAt: now
+    }
+  });
+  state.readyDispatches = (state.readyDispatches || []).concat([ready]);
+  state.warehouseFgInbox = inbox.filter(function(row) { return row.id !== data.id; });
+  var sheet = (state.productionSheets || []).find(function(row) { return row.id === ready.productionSheetId; });
+  if (sheet) {
+    sheet.status = 'Ready for dispatch';
+    sheet.fgCheckedInAt = now;
+  }
+  return ready;
+}
+
+function retinaInvoiceGenerate_(state, data, email) {
+  var readyId = String(data && (data.readyId || data.id) || '').trim();
+  var order = (state.readyDispatches || []).find(function(row) { return row.id === readyId; });
+  if (!order) throw Error('Select a Ready for Dispatch order first.');
+  state.invoices = state.invoices || [];
+  if (order.invoiceId) {
+    var existingInv = state.invoices.find(function(inv) { return inv.id === order.invoiceId; });
+    if (existingInv) return existingInv;
+  }
+  if (order.jobType === 'Mock-up') throw Error('Mock-up orders use a Delivery Challan instead of a Tax Invoice.');
+  var sheet = (state.productionSheets || []).find(function(row) { return row.id === order.productionSheetId; });
+  var estimate = (state.estimates || []).find(function(row) { return row.id === (sheet && sheet.estimateId || order.estimateId); });
+  var issued = estimate && (estimate.versions || []).find(function(v) { return v.revision === (sheet ? sheet.estimateRevision : estimate.payment && estimate.payment.revision); });
+  if (!estimate || !estimate.payment || !issued || !issued.gstMode) {
+    throw Error('An issued sales order with advance payment and GST treatment is required to generate an invoice.');
+  }
+  var items = (order.lines || []).map(function(line) {
+    var sourceMatch = issued.items.find(function(item) {
+      return item.sku === line.code && (item.circuit || '') === (line.circuit || '');
+    }) || issued.items.find(function(item) { return item.sku === line.code; });
+    var hsn = String(line.hsn || (sourceMatch && sourceMatch.hsn) || '').trim();
+    if (!hsn) throw Error('Every finished line needs an HSN from the issued estimate.');
+    return Object.assign({}, line, {
+      hsn: hsn,
+      unit: line.unit || (sourceMatch && sourceMatch.unit) || 'pcs',
+      cents: Math.round(Number(line.price || 0) * 100)
+    });
+  });
+  var tax = retinaGstTotals_(items, issued.gstMode);
+  var alreadyApplied = state.invoices.filter(function(inv) { return inv.estimateId === estimate.id; })
+    .reduce(function(sum, inv) { return sum + (inv.advanceCents || 0); }, 0);
+  var invId = 'INV-' + order.id.toUpperCase();
+  var clean = function(value, max) { return String(value == null ? '' : value).trim().slice(0, max || 250); };
+  var invoice = {
+    id: invId,
+    project: order.table,
+    estimateId: estimate.id,
+    issuedFromRevision: issued.revision,
+    salesOrderRef: estimate.salesOrder && estimate.salesOrder.ref || order.jobReference || '',
+    gstMode: issued.gstMode,
+    subtotalCents: tax.subtotal,
+    totalCents: tax.total,
+    advanceCents: Math.min(tax.total, Math.max(0, estimate.payment.cents - alreadyApplied)),
+    customerName: clean(data.customerName || order.table, 160),
+    customerGstin: clean(data.customerGstin, 30).toUpperCase(),
+    billingAddress: clean(data.billingAddress, 400),
+    shippingAddress: clean(data.shippingAddress, 400),
+    note: clean(data.note, 250),
+    status: 'Draft',
+    generatedBy: email,
+    createdAt: new Date().toISOString(),
+    lines: items,
+    payments: [],
+    followUps: []
+  };
+  order.invoiceId = invId;
+  state.invoices.push(invoice);
+  return invoice;
+}
+
+function retinaInvoiceFollowUp_(state, data, email) {
+  var invoice = (state.invoices || []).find(function(row) { return row.id === data.id; });
+  if (!invoice) throw Error('Invoice not found.');
+  var note = String(data.note || '').trim().slice(0, 500);
+  if (!note) throw Error('Enter a payment follow-up note.');
+  var channel = ['Phone','WhatsApp','Email','In person','Other'].indexOf(data.channel) !== -1 ? data.channel : 'Phone';
+  var nextDate = String(data.nextDate || '').trim();
+  if (nextDate && !/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) throw Error('Enter a valid next follow-up date.');
+  invoice.followUps = invoice.followUps || [];
+  invoice.followUps.push({
+    id: Utilities.getUuid(),
+    at: new Date().toISOString(),
+    by: email,
+    channel: channel,
+    nextDate: nextDate,
+    note: note
+  });
+  return invoice;
+}
+
+function retinaMaybeCreatePickupRequest_(state, invoice, email) {
+  if (!invoice || invoice.status !== 'Issued' || !Number.isSafeInteger(invoice.totalCents)) return null;
+  var received = (invoice.payments || []).reduce(function(sum, p) { return sum + p.cents; }, invoice.advanceCents || 0);
+  if (received < invoice.totalCents) return null;
+  var order = (state.readyDispatches || []).find(function(row) { return row.invoiceId === invoice.id; });
+  if (!order) return null;
+  state.pickups = state.pickups || [];
+  var existing = state.pickups.find(function(p) { return p.invoiceId === invoice.id || p.readyDispatchId === order.id; });
+  if (existing) return existing;
+  var seq = (state.pickupSequence || state.pickups.length) + 1;
+  state.pickupSequence = seq;
+  var now = new Date().toISOString();
+  var pickup = {
+    id: Utilities.getUuid(),
+    ref: 'PKP-' + String(seq).padStart(4, '0'),
+    readyDispatchId: order.id,
+    productionSheetId: order.productionSheetId || '',
+    invoiceId: invoice.id,
+    salesOrderRef: invoice.salesOrderRef || order.jobReference || '',
+    project: order.table,
+    rack: (order.dispatchDetails && order.dispatchDetails.rack) || order.fgRack || '',
+    crate: (order.dispatchDetails && order.dispatchDetails.crate) || order.fgCrate || '',
+    packages: (order.dispatchDetails && order.dispatchDetails.packages) || order.fgPackages || 1,
+    shippingAddress: invoice.shippingAddress || invoice.billingAddress || '',
+    lines: order.lines || [],
+    status: 'Pickup Requested',
+    requestedAt: now,
+    requestedBy: email,
+    history: [{ at: now, by: email, type: 'Pickup Requested', note: 'Auto-generated upon issued & paid invoice ' + invoice.id }]
+  };
+  order.pickupRef = pickup.ref;
+  state.pickups.push(pickup);
+  try {
+    var notify = PropertiesService.getScriptProperties().getProperty('RETINA_LOGISTICS_NOTIFY_EMAIL');
+    if (notify) {
+      MailApp.sendEmail(notify, 'Retina Pickup Request ' + pickup.ref + ' · ' + pickup.project,
+        'Pickup Request: ' + pickup.ref + '\nInvoice: ' + invoice.id + '\nProject: ' + pickup.project +
+        '\nRack/Crate: ' + pickup.rack + ' / ' + pickup.crate + ' (' + pickup.packages + ' pkg)');
+    }
+  } catch (ignore) {}
+  return pickup;
+}
+
+function retinaPickupUpdate_(state, data, email) {
+  state.pickups = state.pickups || [];
+  var pickup = state.pickups.find(function(p) { return p.id === data.id; });
+  if (!pickup) throw Error('Pickup request not found.');
+  var clean = function(value, max) { return String(value == null ? '' : value).trim().slice(0, max || 160); };
+  var now = new Date();
+  var nowIso = now.toISOString();
+  var nextStatus = clean(data.status, 40);
+  if (nextStatus === 'Picked Up') {
+    if (pickup.status !== 'Pickup Requested') throw Error('This pickup has already been collected.');
+    var transporter = clean(data.transporter, 120);
+    var trackingRef = clean(data.trackingRef, 120);
+    var recipient = clean(data.recipient, 120);
+    if (!transporter || !recipient) throw Error('Enter the transporter / vehicle and handover recipient.');
+    pickup.status = 'Picked Up';
+    pickup.transporter = transporter;
+    pickup.trackingRef = trackingRef;
+    pickup.recipient = recipient;
+    pickup.pickedUpAt = nowIso;
+    pickup.pickedUpBy = email;
+    (pickup.history = pickup.history || []).push({ at: nowIso, by: email, type: 'Picked Up', note: transporter + (trackingRef ? ' · ' + trackingRef : '') + ' · ' + recipient });
+    var order = (state.readyDispatches || []).find(function(row) { return row.id === pickup.readyDispatchId; });
+    if (order) {
+      state.sales = state.sales || [];
+      var dispatchId = 'DISP-' + String(state.sales.length + 1).padStart(4, '0');
+      var dispatch = Object.assign({}, order, {
+        id: dispatchId,
+        readyId: order.id,
+        date: Utilities.formatDate(now, 'Asia/Kolkata', 'yyyy-MM-dd'),
+        ref: pickup.invoiceId,
+        method: 'Invoice',
+        recipient: recipient,
+        transport: transporter + (trackingRef ? ' · ' + trackingRef : ''),
+        pickupRef: pickup.ref,
+        dispatchedBy: email,
+        dispatchedAt: nowIso
+      });
+      state.sales.push(dispatch);
+      state.readyDispatches = state.readyDispatches.filter(function(row) { return row.id !== order.id; });
+      pickup.dispatchId = dispatchId;
+      var sheet = (state.productionSheets || []).find(function(row) { return row.id === order.productionSheetId; });
+      if (sheet) { sheet.status = 'Dispatched'; sheet.dispatchRef = pickup.invoiceId; }
+      var invoice = (state.invoices || []).find(function(row) { return row.id === pickup.invoiceId; });
+      if (invoice) { invoice.dispatchId = dispatchId; invoice.dispatchRef = pickup.invoiceId; }
+    }
+    return pickup;
+  }
+  if (nextStatus === 'Delivered') {
+    if (pickup.status !== 'Picked Up') throw Error('Mark the shipment as Picked Up before confirming delivery.');
+    var receivedBy = clean(data.receivedBy, 120);
+    var podUrl = clean(data.podUrl, 2048);
+    if (!receivedBy) throw Error('Enter the name of the person who received delivery.');
+    if (podUrl && !/^https?:\/\/[^\s]+$/i.test(podUrl)) throw Error('Enter a valid HTTP/HTTPS POD link.');
+    pickup.status = 'Delivered';
+    pickup.receivedBy = receivedBy;
+    pickup.podUrl = podUrl;
+    pickup.deliveredAt = nowIso;
+    pickup.deliveredBy = email;
+    (pickup.history = pickup.history || []).push({ at: nowIso, by: email, type: 'Delivered', note: 'Received by ' + receivedBy });
+    var sheetDelivered = (state.productionSheets || []).find(function(row) { return row.id === pickup.productionSheetId; });
+    if (sheetDelivered) { sheetDelivered.status = 'Delivered'; sheetDelivered.deliveredAt = nowIso; }
+    return pickup;
+  }
+  throw Error('Select a valid pickup status.');
 }

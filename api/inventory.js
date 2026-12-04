@@ -5,8 +5,75 @@ import housingDatabase from "../server/housing-database.js";
 import housingData from "../server/housing-config-data.js";
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
+import pg from 'pg';
 import { OAuth2Client, JWT } from 'google-auth-library';
 import { google } from 'googleapis';
+
+const { Pool } = pg;
+let enlightenPool = null;
+function getEnlightenPool() {
+  if (enlightenPool) return enlightenPool;
+  const rawUrl = process.env.ENLIGHTEN_SUPABASE_DATABASE_URL;
+  if (!rawUrl) return null;
+  const url = new URL(rawUrl);
+  for (const k of ['sslmode','sslcert','sslkey','sslrootcert','ssl']) url.searchParams.delete(k);
+  const ca = String(process.env.ENLIGHTEN_DB_CA || process.env.SUPABASE_DB_CA || '').replace(/\\n/g,'\n').trim();
+  const ssl = ca.includes('-----BEGIN CERTIFICATE-----') ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: true };
+  enlightenPool = new Pool({ connectionString: url.toString(), ssl, max: 2, connectionTimeoutMillis: 6000, idleTimeoutMillis: 10000 });
+  return enlightenPool;
+}
+
+function buildRetinaOutputFromDocumentation(projectId, projectName, meta, doc, zones = []) {
+  const clean = v => String(v ?? '').trim();
+  const norm = v => clean(v).toUpperCase().replace(/\s+/g,'');
+  const headers = doc?.headers || [];
+  const rows = doc?.rows || [];
+  const readCol = (row, names) => {
+    for (const n of names) {
+      const idx = headers.findIndex(h => norm(h) === norm(n));
+      if (idx >= 0 && clean(row[idx]) && !/^<>$/.test(clean(row[idx]))) return clean(row[idx]);
+    }
+    return '';
+  };
+  const zoneLookup = new Map((zones || []).filter(z => !['false','0'].includes(String(z.active).toLowerCase()))
+    .map(z => [norm(z.zoneCode) + '|' + norm(z.floor), clean(z.area)]));
+  const grouped = new Map();
+  for (const row of rows) {
+    const sku = readCol(row, ['HOUSINGNUMBER','FITTINGTYPE','PRODUCTCODE']);
+    if (!sku) continue;
+    const circuit = norm(readCol(row, ['CN','CIRCUITNUMBER']));
+    const floor = readCol(row, ['FLOOR','FLOORNAME']);
+    const zonePrefix = circuit.match(/^[A-Z]+/)?.[0] || '';
+    const zone = readCol(row, ['ZONE','AREA']) || zoneLookup.get(zonePrefix + '|' + norm(floor)) || '';
+    const typeName = readCol(row, ['TYPE','NAME']);
+    const metresRaw = readCol(row, ['LENGTHINMETRE','LENGTHINMETRES','LENGTHINMETERS']);
+    const rawLen = metresRaw || readCol(row, ['LENGTH']);
+    const isLinear = /^(L\d|ALP)/i.test(sku) || /linear|strip|profile|tape/i.test(typeName) || /^\d+(?:\.\d+)?\s*(?:mm|m)?$/i.test(rawLen);
+    let lengthMm = null;
+    if (isLinear && rawLen) {
+      const num = Number(rawLen.replace(/\s*(mm|m)\s*$/i,''));
+      if (Number.isFinite(num) && num > 0) {
+        const inMetres = Boolean(metresRaw) || (/m$/i.test(rawLen) && !/mm$/i.test(rawLen));
+        lengthMm = Math.max(1, Math.round(num * (inMetres ? 1000 : 1)));
+      }
+    }
+    if (isLinear && !lengthMm) continue;
+    const kind = isLinear ? 'Linear' : 'Basic';
+    const key = [sku.toUpperCase(), kind, lengthMm || '', circuit, floor, zone].join('|');
+    const entry = grouped.get(key) || { sku: sku.slice(0,100), kind, count: 0, lengthMm, circuit: circuit.slice(0,100), floor: floor.slice(0,100), zone: zone.slice(0,100) };
+    entry.count++;
+    grouped.set(key, entry);
+  }
+  const items = [...grouped.values()].slice(0, 300);
+  if (!items.length) throw Error('Enlighten technical table for this project has no valid luminaire lines yet.');
+  return {
+    schema: 'enlighten-retina-v1',
+    projectId: String(projectId).slice(0,100),
+    projectName: String(projectName || projectId).slice(0,120),
+    technicalVersion: String(meta?.version || doc?.version || '').slice(0,100),
+    items
+  };
+}
 
 const oauth = new OAuth2Client();
 const sessionKey = () => process.env.RETINA_SESSION_SECRET || process.env.RETINA_SHARED_SECRET;
@@ -167,31 +234,84 @@ export default async function handler(req,res) {
       const result=await upstream.json();
       return res.status(result.ok ? 200 : result.conflict ? 409 : 400).json(result);
     }
-    const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive', 'purchaseHistoryImport', 'purchaseHistoryLinkSku', 'purchaseHistoryDelete','invoicePayment','salesProjectCreate'].includes(action);
+    if (action === 'enlightenProjects' || action === 'enlightenTechnicalOutput') {
+      if (!access.admin && !canSee('manufacturing') && !canSee('sales')) {
+        return res.status(403).json({error:'Manufacturing or Sales access is required.'});
+      }
+      const httpUrl = process.env.ENLIGHTEN_API_URL;
+      const httpSecret = process.env.ENLIGHTEN_CONNECTOR_SECRET;
+      if (httpUrl && httpSecret) {
+        const upstream = await fetch(httpUrl, {
+          method:'POST', headers:{'Content-Type':'application/json','X-Retina-Secret':httpSecret},
+          body:JSON.stringify({action: action === 'enlightenProjects' ? 'retinaProjects' : 'retinaTechnicalOutput', projectId: req.body?.projectId || ''}),
+          signal:AbortSignal.timeout(15000)
+        });
+        const data = await upstream.json();
+        return res.status(upstream.ok ? 200 : 502).json(data);
+      }
+      const pool = getEnlightenPool();
+      if (!pool) {
+        return res.status(503).json({error:'Enlighten live connector is not configured (set ENLIGHTEN_SUPABASE_DATABASE_URL or ENLIGHTEN_API_URL). You can still upload an exported JSON file.'});
+      }
+      if (action === 'enlightenProjects') {
+        const { rows } = await pool.query("SELECT cells FROM enlighten_operational.projects ORDER BY record_id DESC LIMIT 500");
+        const projects = rows.map(r => r.cells).filter(c => c?.projectId).map(c => ({
+          projectId: c.projectId,
+          projectNo: c.projectNo || '',
+          name: [c.projectNo, c.projectName || c.name].filter(Boolean).join(' · ') || c.projectId,
+          rawName: c.projectName || c.name || c.projectId,
+          status: c.projectStatus || ''
+        }));
+        return res.json({ ok: true, projects });
+      }
+      const projectId = String(req.body?.projectId || '').trim();
+      if (!projectId) return res.status(400).json({error:'Select an Enlighten project first.'});
+      const projRes = await pool.query("SELECT cells FROM enlighten_operational.projects WHERE cells->>'projectId'=$1 LIMIT 1", [projectId]);
+      const projectName = projRes.rows[0]?.cells?.projectName || projRes.rows[0]?.cells?.name || projectId;
+      const metaRes = await pool.query("SELECT cells FROM enlighten_operational.technical_documentation WHERE cells->>'projectId'=$1 LIMIT 1", [projectId]);
+      const meta = metaRes.rows[0]?.cells;
+      if (!meta?.version) return res.status(404).json({error:'No saved technical documentation found in Enlighten for this project.'});
+      const chunkRes = await pool.query("SELECT cells FROM enlighten_operational.technical_documentation_chunks WHERE cells->>'projectId'=$1 AND cells->>'version'=$2", [projectId, String(meta.version)]);
+      const chunks = chunkRes.rows.map(r => r.cells).sort((a,b) => Number(a.chunkIndex) - Number(b.chunkIndex));
+      if (!chunks.length || chunks.length !== Number(meta.chunkCount)) {
+        return res.status(409).json({error:'Enlighten technical table is incomplete or updating. Retry shortly.'});
+      }
+      const doc = JSON.parse(Buffer.from(chunks.map(c => c.base64).join(''), 'base64').toString('utf8'));
+      const zoneRes = await pool.query("SELECT cells FROM enlighten_operational.floor_zones WHERE cells->>'projectId'=$1", [projectId]);
+      const output = buildRetinaOutputFromDocumentation(projectId, projectName, meta, doc, zoneRes.rows.map(r => r.cells));
+      return res.json({ ok: true, output });
+    }
+    const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceGenerate','invoiceEdit', 'invoiceIssue', 'invoiceFollowUp', 'fgCheckIn', 'readyDispatch', 'saveDispatchDetails', 'pickupUpdate', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive', 'purchaseHistoryImport', 'purchaseHistoryLinkSku', 'purchaseHistoryDelete','invoicePayment','salesProjectCreate'].includes(action);
     if(action==='productionLoad' || action==='productionSave' || estimateWrite) {
       const manufacturing=canSee('manufacturing');
       const purchasing=canSee('purchase');
       const sales=canSee('sales');
-      const billing=sales || canSee('accounts');
-      const canRequest=access.admin || canSee('accounts');
+      const accounts=canSee('accounts');
+      const billing=sales || accounts;
+      const canSales=access.admin || sales;
+      const canAccounts=access.admin || accounts;
+      const canRequest=canAccounts;
       const catalogueOnly=action==='productionLoad' && canSee('marketing');
-      const canDispatch=access.admin || access.warehouse || (manufacturing && ['store','warehouse'].includes(access.role));
-      const canWrite=canDispatch;
+      const canWarehouse=access.admin || access.warehouse || (manufacturing && ['store','warehouse'].includes(access.role));
+      const canAssemble=access.admin || (manufacturing && !access.warehouse && ['store','assembly','production','technician'].includes(access.role));
+      const canWrite=canWarehouse || canAssemble;
+      const canDispatch=canWarehouse;
       const canPurchase=access.admin || (purchasing && ['purchase','store'].includes(access.role));
-      const canReceive=canWrite || (purchasing && ['purchase','store'].includes(access.role));
+      const canReceive=canWarehouse || (purchasing && ['purchase','store'].includes(access.role));
       if(!manufacturing && !purchasing && !billing && !catalogueOnly) return res.status(403).json({error:'This department has no production register access.'});
-      if(action==='readyDispatch' && !canDispatch) return res.status(403).json({error:'Warehouse access is required to confirm dispatch.'});
-      if(action==='saveDispatchDetails' && !billing && !canDispatch) return res.status(403).json({error:'Sales, Accounts or Warehouse access is required.'});
+      if(['fgCheckIn','readyDispatch','pickupUpdate'].includes(action) && !canWarehouse) return res.status(403).json({error:'Warehouse access is required.'});
+      if(action==='saveDispatchDetails' && !billing && !canWarehouse) return res.status(403).json({error:'Sales, Accounts or Warehouse access is required.'});
+      if(['invoiceGenerate','invoiceEdit','invoiceIssue','invoicePayment'].includes(action) && !canAccounts) return res.status(403).json({error:'Accounts access is required for tax invoicing and payment confirmation.'});
+      if(action==='invoiceFollowUp' && !canSales && !canAccounts) return res.status(403).json({error:'Sales or Accounts access is required.'});
       if(['generalPurchaseRequest','generalPurchaseBill'].includes(action) && !canRequest) return res.status(403).json({error:'Accounts access is required.'});
       if(['purchaseOrderSave','purchaseOrderRelease'].includes(action) && !canPurchase) return res.status(403).json({error:'Purchase department access is required.'});
       if(action==='purchasePrepare' && !canReceive) return res.status(403).json({error:'Purchase or Warehouse receiving access is required.'});
-      if(action==='purchaseReceive' && !canDispatch) return res.status(403).json({error:'Warehouse access is required for stock check-in.'});
+      if(action==='purchaseReceive' && !canWarehouse) return res.status(403).json({error:'Warehouse access is required for stock check-in.'});
       if(action==='purchaseHistoryLinkSku' && !canReceive) return res.status(403).json({error:'Purchase or Warehouse access is required to link SKUs.'});
       if(['purchaseHistoryImport','purchaseHistoryDelete'].includes(action) && !canReceive && !canRequest) return res.status(403).json({error:'Purchase, Warehouse, or Accounts access is required.'});
-      if(estimateWrite && !['readyDispatch','saveDispatchDetails','purchasePrepare','purchaseReceive','purchaseOrderSave','purchaseOrderRelease','generalPurchaseRequest','generalPurchaseBill','purchaseHistoryImport','purchaseHistoryLinkSku','purchaseHistoryDelete'].includes(action) &&
-         !sales && !(billing && ['invoiceEdit','invoiceIssue','invoicePayment'].includes(action)))
+      if(['estimateSave','estimateIssue','estimateEdit','estimateDelete','estimatePayment','salesProjectCreate'].includes(action) && !canSales)
         return res.status(403).json({error:'Sales access is required.'});
-      if(action==='productionSave' && !canWrite) return res.status(403).json({error:'Only Admin or Manufacturing Store users can update production.'});
+      if(action==='productionSave' && !canWrite) return res.status(403).json({error:'Manufacturing or Warehouse write access is required to update production.'});
       const {RETINA_SCRIPT_URL:url, RETINA_SHARED_SECRET:secret}=process.env;
       if(!url || !secret) return res.status(503).json({error:'Apps Script is not configured.'});
       const payload={action,secret,email};
@@ -210,7 +330,7 @@ export default async function handler(req,res) {
         const {state,revision}=req.body;
         if(!state || typeof state!=='object' || !Number.isSafeInteger(revision) || revision<0)
           return res.status(400).json({error:'Invalid production save.'});
-        if(Buffer.byteLength(JSON.stringify(state),'utf8')>900000)
+        if(Buffer.byteLength(JSON.stringify(state),'utf8')>2500000)
           return res.status(413).json({error:'Production register exceeds the cloud storage limit.'});
         Object.assign(payload,{state,revision});
       }
@@ -256,7 +376,7 @@ export default async function handler(req,res) {
       if(result.state && !manufacturing) {
         const d=result.state;
         const stockView=purchasing ? {purchaseOrders:d.purchaseOrders || [],pendingPurchaseReceipts:d.pendingPurchaseReceipts || [],previousPurchases:d.previousPurchases || [],ingredients:d.ingredients,batches:d.batches,activity:d.activity,productionPurchaseRequests:d.productionPurchaseRequests || [],stockOrders:(d.stockOrders || []).map(order=>({...order,lines:order.lines.filter(line=>line.route==="Purchase")})).filter(order=>order.lines.length)} : {};
-        const salesView=billing ? {salesProjects:(d.tables||[]).filter(row=>row.recordType==='project'||['Commercial','Residential','Hospitality','Other project'].includes(row.kind)).map(({id,name,address})=>({id,name,address})),billingProducts:(d.menu||[]).map(({id,code,name,price,configuration,variant,unit,specs,group,hsn,image})=>({id,code,name,price,configuration,variant,unit,specs,group,hsn,image})),sales:d.sales,readyDispatches:d.readyDispatches || [],estimates:d.estimates||[],invoices:d.invoices||[]} : {};
+        const salesView=billing ? {salesProjects:(d.tables||[]).filter(row=>row.recordType==='project'||['Commercial','Residential','Hospitality','Other project'].includes(row.kind)).map(({id,name,address})=>({id,name,address})),billingProducts:(d.menu||[]).map(({id,code,name,price,configuration,variant,unit,specs,group,hsn,image})=>({id,code,name,price,configuration,variant,unit,specs,group,hsn,image})),sales:d.sales,warehouseFgInbox:d.warehouseFgInbox || [],readyDispatches:d.readyDispatches || [],pickups:d.pickups || [],estimates:d.estimates||[],invoices:d.invoices||[]} : {};
         const publicProducts=(d.productIntakes || []).filter(p=>p.stage==='Published').map(p=>({
           id:p.id,name:p.name,code:p.code,stage:p.stage,applicationCode:p.applicationCode,application:p.application,category:p.category,family:p.family,
           description:p.description,specifications:p.specifications,image:p.image,variants:p.variants,accessories:p.accessories,
@@ -267,7 +387,7 @@ export default async function handler(req,res) {
           ...(canReadPurchaseHistory ? {generalPurchaseRequests:d.generalPurchaseRequests || [],
             ...(!purchasing ? {previousPurchases:(d.previousPurchases || []).filter(row => row.kind === 'General')} : {})} : {})};
       }
-      return res.json({...result,canWrite,canReceive,canRequest,canPurchase,canDispatch,purchaseHistory,purchaseHistoryNote,canBill:billing,canSeed:access.admin,email,
+      return res.json({...result,canWrite,canWarehouse,canAssemble,canReceive,canRequest,canPurchase,canDispatch,canBill:billing,canAccounts,canSales,enlightenConnected:Boolean(process.env.ENLIGHTEN_SUPABASE_DATABASE_URL || (process.env.ENLIGHTEN_API_URL && process.env.ENLIGHTEN_CONNECTOR_SECRET)),purchaseHistory,purchaseHistoryNote,canSeed:access.admin,email,
         ...(action === "productionLoad" && (manufacturing || sales) ? {housingData:housingConfiguration,housingBomMaster} : {}),
         ...(action === "productionLoad" && manufacturing ? {housingDatabase} : {}),
         ...(action === "productionLoad" && purchasing ? {housingSupplierAliases:purchaseHousingAliases} : {})});
