@@ -167,7 +167,7 @@ export default async function handler(req,res) {
       const result=await upstream.json();
       return res.status(result.ok ? 200 : result.conflict ? 409 : 400).json(result);
     }
-    const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive','invoicePayment','salesProjectCreate'].includes(action);
+    const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive', 'purchaseHistoryImport', 'purchaseHistoryLinkSku', 'purchaseHistoryDelete','invoicePayment','salesProjectCreate'].includes(action);
     if(action==='productionLoad' || action==='productionSave' || estimateWrite) {
       const manufacturing=canSee('manufacturing');
       const purchasing=canSee('purchase');
@@ -186,14 +186,26 @@ export default async function handler(req,res) {
       if(['purchaseOrderSave','purchaseOrderRelease'].includes(action) && !canPurchase) return res.status(403).json({error:'Purchase department access is required.'});
       if(action==='purchasePrepare' && !canReceive) return res.status(403).json({error:'Purchase or Warehouse receiving access is required.'});
       if(action==='purchaseReceive' && !canDispatch) return res.status(403).json({error:'Warehouse access is required for stock check-in.'});
-      if(estimateWrite && !['readyDispatch','saveDispatchDetails','purchasePrepare','purchaseReceive','purchaseOrderSave','purchaseOrderRelease','generalPurchaseRequest','generalPurchaseBill'].includes(action) &&
+      if(action==='purchaseHistoryLinkSku' && !canReceive) return res.status(403).json({error:'Purchase or Warehouse access is required to link SKUs.'});
+      if(['purchaseHistoryImport','purchaseHistoryDelete'].includes(action) && !canReceive && !canRequest) return res.status(403).json({error:'Purchase, Warehouse, or Accounts access is required.'});
+      if(estimateWrite && !['readyDispatch','saveDispatchDetails','purchasePrepare','purchaseReceive','purchaseOrderSave','purchaseOrderRelease','generalPurchaseRequest','generalPurchaseBill','purchaseHistoryImport','purchaseHistoryLinkSku','purchaseHistoryDelete'].includes(action) &&
          !sales && !(billing && ['invoiceEdit','invoiceIssue','invoicePayment'].includes(action)))
         return res.status(403).json({error:'Sales access is required.'});
       if(action==='productionSave' && !canWrite) return res.status(403).json({error:'Only Admin or Manufacturing Store users can update production.'});
       const {RETINA_SCRIPT_URL:url, RETINA_SHARED_SECRET:secret}=process.env;
       if(!url || !secret) return res.status(503).json({error:'Apps Script is not configured.'});
       const payload={action,secret,email};
-      if(estimateWrite) payload.estimate=req.body.estimate;
+      if(estimateWrite) {
+        let est = req.body.estimate;
+        if (!canReceive && canRequest) {
+          if (action === 'purchaseHistoryImport' && est && typeof est === 'object') {
+            est = {...est, kind:'General', rows:Array.isArray(est.rows) ? est.rows.map(row => row && typeof row === 'object' ? {...row, sku:'', kind:'General'} : row) : []};
+          } else if (action === 'purchaseHistoryDelete' && est && typeof est === 'object') {
+            est = {...est, generalOnly:true};
+          }
+        }
+        payload.estimate = est;
+      }
       if(action==='productionSave') {
         const {state,revision}=req.body;
         if(!state || typeof state!=='object' || !Number.isSafeInteger(revision) || revision<0)
@@ -218,9 +230,14 @@ export default async function handler(req,res) {
         purchaseHistory = (d.batches || []).filter(batch => batch.purchaseReceipt?.invoice && Number.isFinite(batch.unitCost))
           .map(batch => ({name:batch.purchaseReceipt.description || components.get(batch.ingredient)?.name || batch.ingredient,
             sku:batch.ingredient,invoice:batch.purchaseReceipt.invoice,date:batch.purchaseReceipt.invoiceDate || batch.received,
-            supplier:batch.supplier,price:batch.unitCost,currency:d.currency,unit:components.get(batch.ingredient)?.unit || "",
+            supplier:batch.supplier,price:batch.unitCost,qty:batch.receivedQty,currency:d.currency,unit:components.get(batch.ingredient)?.unit || "",
             attachment:batch.purchaseReceipt.attachment || ""}));
-        purchaseHistory.push(...(d.generalPurchaseRequests || []).filter(row=>row.bill).map(row=>row.bill));
+        purchaseHistory.push(...(d.generalPurchaseRequests || []).filter(row=>row.bill).map(row=>({...row.bill,qty:row.qty})));
+        purchaseHistory.push(...(d.previousPurchases || []).filter(row => Number.isFinite(row.cost)).map(row => ({
+          name:row.description,sku:row.sku || "",invoice:row.invoice,date:row.invoiceDate || row.received || "",
+          supplier:row.supplier,price:row.cost,qty:row.qty,currency:d.currency,unit:row.unit || "",
+          attachment:row.attachment || "",kind:row.kind || "Component",purchaseType:row.purchaseType || "Local",previousPurchaseId:row.id
+        })));
         const source = process.env.RETINA_PURCHASE_HISTORY_SHEET_ID;
         if (source) {
           try {
@@ -238,7 +255,7 @@ export default async function handler(req,res) {
       }
       if(result.state && !manufacturing) {
         const d=result.state;
-        const stockView=purchasing ? {purchaseOrders:d.purchaseOrders || [],pendingPurchaseReceipts:d.pendingPurchaseReceipts || [],ingredients:d.ingredients,batches:d.batches,activity:d.activity,productionPurchaseRequests:d.productionPurchaseRequests || [],stockOrders:(d.stockOrders || []).map(order=>({...order,lines:order.lines.filter(line=>line.route==="Purchase")})).filter(order=>order.lines.length)} : {};
+        const stockView=purchasing ? {purchaseOrders:d.purchaseOrders || [],pendingPurchaseReceipts:d.pendingPurchaseReceipts || [],previousPurchases:d.previousPurchases || [],ingredients:d.ingredients,batches:d.batches,activity:d.activity,productionPurchaseRequests:d.productionPurchaseRequests || [],stockOrders:(d.stockOrders || []).map(order=>({...order,lines:order.lines.filter(line=>line.route==="Purchase")})).filter(order=>order.lines.length)} : {};
         const salesView=billing ? {salesProjects:(d.tables||[]).filter(row=>row.recordType==='project'||['Commercial','Residential','Hospitality','Other project'].includes(row.kind)).map(({id,name,address})=>({id,name,address})),billingProducts:(d.menu||[]).map(({id,code,name,price,configuration,variant,unit,specs,group,hsn,image})=>({id,code,name,price,configuration,variant,unit,specs,group,hsn,image})),sales:d.sales,readyDispatches:d.readyDispatches || [],estimates:d.estimates||[],invoices:d.invoices||[]} : {};
         const publicProducts=(d.productIntakes || []).filter(p=>p.stage==='Published').map(p=>({
           id:p.id,name:p.name,code:p.code,stage:p.stage,applicationCode:p.applicationCode,application:p.application,category:p.category,family:p.family,
@@ -247,7 +264,8 @@ export default async function handler(req,res) {
         }));
         result.state={name:d.name,currency:d.currency,tables:[],ingredients:[],batches:[],activity:[],menu:[],kots:[],sales:[],
           ...stockView,...salesView,productIntakes:publicProducts,
-          ...(canReadPurchaseHistory ? {generalPurchaseRequests:d.generalPurchaseRequests || []} : {})};
+          ...(canReadPurchaseHistory ? {generalPurchaseRequests:d.generalPurchaseRequests || [],
+            ...(!purchasing ? {previousPurchases:(d.previousPurchases || []).filter(row => row.kind === 'General')} : {})} : {})};
       }
       return res.json({...result,canWrite,canReceive,canRequest,canPurchase,canDispatch,purchaseHistory,purchaseHistoryNote,canBill:billing,canSeed:access.admin,email,
         ...(action === "productionLoad" && (manufacturing || sales) ? {housingData:housingConfiguration,housingBomMaster} : {}),

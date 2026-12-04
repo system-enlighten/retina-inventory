@@ -560,9 +560,26 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
     .estimate-matches button:hover,.estimate-matches button:focus-visible {background:#e8eded}
     .actual-stock-thumbnail {width:42px;height:38px;object-fit:contain}
     .intake-image {max-width:220px;max-height:160px;object-fit:contain}.intake-description{white-space:pre-line}
-    .receipt-controls{margin-bottom:8px}
+    .receipt-controls{margin-bottom:8px;align-items:center}
+    .sku-cell-wrap{display:flex;align-items:center;gap:4px}
+    .sku-cell-wrap input{flex:1;min-width:85px}
+    .purchase-import-review{margin:12px 0;padding:12px;border:1px solid var(--ink);background:var(--white)}
+    .purchase-import-modes{display:flex;gap:14px;flex-wrap:wrap;margin:8px 0;font-size:13px}
+    .purchase-import-modes label{display:flex;align-items:center;gap:6px;margin:0;font-weight:600;cursor:pointer}
+    .purchase-import-modes input{width:auto;height:auto;margin:0}
+    .purchase-history-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+    .purchase-history-controls input[type=search]{max-width:340px;height:32px}
+    .purchase-history-controls .btn[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+    .link-sku-filters{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+    .link-sku-filters .btn[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+    .link-sku-list{max-height:48vh;overflow:auto;border:1px solid var(--rule);background:var(--white);margin:8px 0}
+    .link-sku-row{display:grid;grid-template-columns:44px 110px minmax(0,1fr) auto;gap:8px;align-items:center;padding:7px 9px;border-bottom:1px solid var(--soft)}
+    .link-sku-row img{width:38px;height:34px;object-fit:contain}
+    .link-sku-check{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:13px;font-weight:600;cursor:pointer}
+    .link-sku-check input{width:auto;height:auto;margin:0}
     #purchase-receipts :is(input,select){min-width:0;width:100%;margin:0;padding:5px 6px;height:32px;font:inherit}
     #purchase-receipts input[type=checkbox]{width:18px;height:18px}
+    #purchase-receipts .purchase-import-modes input,#purchase-receipts .sku-cell-wrap .btn{width:auto}
     #purchase-receipts td:has(input),#purchase-receipts td:has(select){padding:4px}
     .po-actions{margin-bottom:12px}.po-document{background:#fff;border:1px solid #a5afb3;padding:20px}
     .po-document header{border-bottom:2px solid #20323e}.po-total{text-align:right}
@@ -600,6 +617,10 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
 </div>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 </div>
+<script type="module">
+import * as XLSX from 'xlsx';
+window.XLSX = XLSX;
+</script>
 <script src="/production/catalogue-data.js"></script>
 <script src="/production/estimate-format.js"></script>
 <script src="/production/sales-crm.js"></script>
@@ -1602,11 +1623,15 @@ function mountRegister(root) {
 
   function productionPurchasesPage() {
     const requests = db.productionPurchaseRequests || [];
+    const display = value => Number.isFinite(value) ? priced(value) : "—";
     return heading("", "Production Purchases", "Drafts raised from shortages on production sheets and stockroom orders.") + stockOrdersPanel("Purchase") +
       (requests.length ? requests.slice().reverse().map(draft => panel("",esc(draft.ref + " · " + draft.sheetRef),
-        grid(["SKU","Material","Unit","Required","On hand at check","To purchase"],draft.lines.map(line =>
-          `<tr><th scope="row">${esc(line.sku)}</th><td>${esc(line.name)}</td><td>${esc(line.unit)}</td>
-          <td>${esc(line.qty)}</td><td>${esc(line.onHand)}</td><td>${esc(line.short)}</td></tr>`).join("")))).join("") :
+        grid(["SKU","Material","Unit","Required","On hand at check","To purchase","Last Purchase Price","Avg. Price"],draft.lines.map(line => {
+          const stats = componentPurchaseEntries(db, line.sku);
+          return `<tr><th scope="row">${esc(line.sku)}</th><td>${esc(line.name)}</td><td>${esc(line.unit)}</td>
+          <td>${esc(line.qty)}</td><td>${esc(line.onHand)}</td><td>${esc(line.short)}</td>
+          <td>${display(stats.last)}</td><td>${display(stats.average)}</td></tr>`;
+        }).join("")))).join("") :
         empty("No production purchase drafts yet."));
   }
 
@@ -1928,6 +1953,29 @@ function mountRegister(root) {
   }
 
   // Tab 02: Stockroom & Inventory
+  function componentPurchaseEntries(data, sku) {
+    const key = String(sku || "").trim().toUpperCase();
+    if (!key) return {entries:[],last:null,average:null};
+    const entries = [];
+    for (const batch of data.batches || []) {
+      if (String(batch.ingredient || "").trim().toUpperCase() !== key) continue;
+      if (batch.openingStock || !Number.isFinite(batch.unitCost) || batch.unitCost < 0) continue;
+      entries.push({date:batch.purchaseReceipt?.invoiceDate || batch.received || "",qty:Number(batch.receivedQty) || 0,cost:batch.unitCost,order:entries.length});
+    }
+    for (const row of data.previousPurchases || []) {
+      if (String(row.sku || "").trim().toUpperCase() !== key) continue;
+      if (row.purchaseType === "Credit Note" || !Number.isFinite(row.cost) || row.cost < 0) continue;
+      entries.push({date:row.invoiceDate || row.received || "",qty:Number(row.qty) || 0,cost:row.cost,order:entries.length});
+    }
+    if (!entries.length) return {entries,last:null,average:null};
+    const latest = [...entries].sort((a,b) => String(b.date).localeCompare(String(a.date)) || b.order - a.order)[0];
+    const totalQty = sum(entries.map(e => e.qty > 0 ? e.qty : 0));
+    const weighted = totalQty > 0
+      ? sum(entries.filter(e => e.qty > 0).map(e => e.qty * e.cost)) / totalQty
+      : sum(entries.map(e => e.cost)) / entries.length;
+    return {entries,last:latest.cost,average:weighted};
+  }
+
   function actualStockRows(data) {
     const batchesBySku = new Map();
     for (const batch of data.batches) {
@@ -1943,10 +1991,9 @@ function mountRegister(root) {
       const balance = sum(live.map(batch => batch.left));
       const issued = previous + received - balance;
       const costed = batch => Number.isFinite(batch.unitCost) && batch.unitCost >= 0;
-      const last = batches.filter(batch => !batch.openingStock && costed(batch))
-        .sort((a,b) => (b.received || "").localeCompare(a.received || ""))[0]?.unitCost;
+      const {last, average: purchaseAvg} = componentPurchaseEntries(data, item.id);
       const value = live.every(costed) ? sum(live.map(batch => batch.left * batch.unitCost)) : null;
-      return {item,live,previous,received,issued,balance,last,value,average:balance && value !== null ? value / balance : null};
+      return {item,live,previous,received,issued,balance,last,value,average:purchaseAvg ?? (balance && value !== null ? value / balance : null)};
     });
   }
 
@@ -1965,7 +2012,7 @@ function mountRegister(root) {
       : empty("No components have been added to the stock register."));
   }
 
-  let requestHistory = [], requestHistoryNote = "", requestDraft = null;
+  let requestHistory = [], requestHistoryNote = "", requestDraft = null, generalPriceQuery = "";
   const requestCategories = ["Office supplies","Tools","Services","Other general purchase"];
   const generalRequests = () => db.generalPurchaseRequests || [];
 
@@ -1985,36 +2032,80 @@ function mountRegister(root) {
     matches.sort((a,b) => Number(b.exact)-Number(a.exact) || b.score-a.score || String(b.date).localeCompare(String(a.date)));
     const seen = new Set();
     return matches.filter(row => {
-      const key = [row.supplier,row.invoice,row.name,row.price].join("|").toLowerCase();
+      const key = [row.supplier,row.invoice,row.name,row.price,row.date].join("|").toLowerCase();
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
-    }).slice(0,12);
+    }).slice(0,25);
+  }
+
+  function itemPriceStats(query, sku = "") {
+    const search = String(sku || query || "").trim();
+    if (!search) return {last:null,average:null,count:0,currency:db.currency,latest:null};
+    const matches = matchingPurchaseInvoices(requestHistory, search).filter(row => Number.isFinite(row.price) && row.price >= 0 && row.kind !== "Credit Note" && row.purchaseType !== "Credit Note");
+    if (!matches.length) return {last:null,average:null,count:0,currency:db.currency,latest:null};
+    const exactList = matches.filter(row => row.exact);
+    const pool = exactList.length ? exactList : matches.filter(row => {
+      const words = String(search).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+      return words.length && row.score >= words.length * 2;
+    });
+    const list = (pool.length ? pool : matches).slice().sort((a,b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const latest = list[0];
+    const currency = /^[A-Z]{3}$/.test(latest.currency || "") ? latest.currency : db.currency;
+    const sameCurr = list.filter(row => (!row.currency || row.currency === currency));
+    const weightedOk = sameCurr.every(row => Number.isFinite(row.qty) && row.qty > 0);
+    const totalQty = weightedOk ? sum(sameCurr.map(row => row.qty)) : 0;
+    const avg = weightedOk && totalQty > 0
+      ? sum(sameCurr.map(row => row.qty * row.price)) / totalQty
+      : sum(sameCurr.map(row => row.price)) / sameCurr.length;
+    return {last:latest.price,average:avg,count:sameCurr.length,currency,latest,exact:exactList.length > 0};
   }
 
   function purchaseInvoiceMatches(query) {
-    const matches = matchingPurchaseInvoices(requestHistory,query);
+    const matches = matchingPurchaseInvoices(requestHistory,query).slice(0,12);
     if (!query.trim()) return empty("Type the item name or SKU to find purchase invoices.");
     if (!matches.length) return empty("No matching purchase invoices were found.");
-    const exact = matches.find(row => row.exact && row.currency);
-    const price = row => /^[A-Z]{3}$/.test(row.currency || "") ? poMoney(Math.round(row.price*100),row.currency) : String(row.price);
-    const heading = exact ? `<p><strong>Last recorded unit price · ${esc(price(exact))}</strong> · ${esc(exact.invoice)} · ${esc(exact.date)}</p>` :
+    const stats = itemPriceStats(query);
+    const price = (value,curr) => /^[A-Z]{3}$/.test(curr || "") ? poMoney(Math.round(value*100),curr) : priced(value);
+    const headingLine = Number.isFinite(stats.last) ? `<p><strong>Last Purchase Price · ${esc(price(stats.last,stats.currency))}</strong>${stats.latest?.invoice ? " · " + esc(stats.latest.invoice) : ""}${stats.latest?.date ? " · " + esc(stats.latest.date) : ""} &nbsp;|&nbsp; <strong>Avg. Price · ${esc(price(stats.average,stats.currency))}</strong> <small>(across ${stats.count} ${stats.count === 1 ? "invoice" : "invoices"})</small></p>` :
       empty("No exact price match. Review similar invoice lines below.");
-    return heading + grid(["Match","Product as billed","Supplier","Invoice date","Invoice","Unit price","Unit"],matches.map(row => {
+    return headingLine + grid(["Match","Product as billed","Supplier","Invoice date","Invoice","Unit price","Unit"],matches.map(row => {
       const url = /^https:\/\/[^\s]+$/i.test(row.attachment || "") ? row.attachment : "";
       return `<tr><td>${row.exact ? "Exact" : "Similar"}</td><td>${esc(row.name)}</td><td>${esc(row.supplier)}</td><td>${esc(row.date)}</td>
         <td>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(row.invoice)}</a>` : esc(row.invoice)}</td>
-        <td>${esc(price(row))}</td><td>${esc(row.unit || "—")}</td></tr>`;
+        <td>${esc(price(row.price,row.currency))}</td><td>${esc(row.unit || "—")}</td></tr>`;
     }).join(""));
   }
 
   function generalPurchasePage() {
-    const rows = generalRequests().slice().reverse().map(row => `<tr><th scope="row">${esc(row.ref)}</th>
+    const displayStats = (name) => {
+      const stats = itemPriceStats(name);
+      if (!Number.isFinite(stats.last)) return ["—","—"];
+      const fmt = v => /^[A-Z]{3}$/.test(stats.currency || "") ? poMoney(Math.round(v*100),stats.currency) : priced(v);
+      return [esc(fmt(stats.last)), esc(fmt(stats.average))];
+    };
+    const rows = generalRequests().slice().reverse().map(row => {
+      const [lastText, avgText] = displayStats(row.name);
+      return `<tr><th scope="row">${esc(row.ref)}</th>
       <td>${esc(row.name)}</td><td>${esc(row.category)}</td><td>${esc(row.qty + " " + row.unit)}</td>
+      <td>${lastText}</td><td>${avgText}</td>
       <td>${esc(row.createdBy)}</td><td>${esc(row.status)}</td>
       <td>${row.orderRef ? esc(row.orderRef) : canPurchase ? btn("Create PO","general-request-po",row.id,"mini") : "—"}
       ${canRequest && row.status === "PO released" ? btn("Record Supplier Bill","general-request-bill",row.id,"mini") : ""}
-      ${row.bill ? `<small>Bill · ${esc(row.bill.invoice)}</small>` : ""}</td></tr>`).join("");
+      ${row.bill ? `<small>Bill · ${esc(row.bill.invoice)}</small>` : ""}</td></tr>`;
+    }).join("");
+    const generalRows = (db.previousPurchases || []).filter(r => r.kind === "General");
+    const uploadControls = (canRequest || canReceive) ? `<div class="row receipt-controls">
+      ${btn("Download Template","download-purchase-template")}
+      ${btn("Upload","upload-purchase-template","general")}
+      <input type="file" id="general-purchase-upload-input" accept=".csv,.xls,.xlsx" multiple hidden>
+    </div>` : "";
+    const generalHistoryRows = generalRows.slice().reverse().slice(0,100).map(row => `<tr>
+      <td>${esc(row.invoiceDate || "—")}</td><td>${esc(row.invoice)}</td><td>${esc(row.supplier)}</td>
+      <td>${esc(row.description)}</td><td>${esc(row.qty)} ${esc(row.unit)}</td>
+      <td>${Number.isFinite(row.cost) ? priced(row.cost) : "—"}</td>
+      <td>${row.attachment ? `<a href="${esc(row.attachment)}" target="_blank" rel="noopener noreferrer">Bill</a>` : "—"}</td>
+      <td>${(canRequest || canReceive) ? btn("Remove","delete-previous-purchase",row.id,"mini") : ""}</td></tr>`).join("");
     return heading("","General Purchase Requests","Office supplies, tools, and services.",
       canRequest && !requestDraft ? btn("+ Add Request","general-request-new","","primary") : "") +
       (requestDraft ? panel("","New Purchase Request",`<div id="general-request-editor"><div class="fields">
@@ -2027,7 +2118,13 @@ function mountRegister(root) {
         <div id="request-invoice-matches">${purchaseInvoiceMatches(requestDraft.name || "")}</div></section>
         <div class="row">${btn("Send to Purchase","general-request-save","","primary")}${btn("Cancel","general-request-cancel")}</div>
         <p id="general-request-error" class="error" role="alert"></p></div>`) : "") +
-      (rows ? grid(["Request","Item / Service","Category","Quantity","Requested by","Status","Purchase Order"],rows) : empty("No general purchase requests yet."));
+      (rows ? grid(["Request","Item / Service","Category","Quantity","Last Purchase Price","Avg. Price","Requested by","Status","Purchase Order"],rows) : empty("No general purchase requests yet.")) +
+      panel("","General Product Price Check & Previous Purchases",
+        uploadControls +
+        (purchaseImportPreview?.targetPage === 22 ? purchaseImportReviewMarkup() : "") +
+        `<label>Check Last Purchase Price &amp; Avg. Price<input type="search" id="general-price-query" placeholder="Type product, service, or item name…" value="${esc(generalPriceQuery)}"></label>` +
+        `<div id="general-price-matches">${generalPriceQuery.trim() ? purchaseInvoiceMatches(generalPriceQuery) : empty("Search any general product above to check its last purchase price and average price.")}</div>` +
+        (generalHistoryRows ? `<h3>Uploaded General Purchases (${generalRows.length})</h3>` + grid(["Date","Invoice No.","Supplier","Description as Billed","Qty","Unit Cost","Attachment",""],generalHistoryRows) : ""));
   }
 
   let purchaseSelection = "", purchaseEditor = null;
@@ -2067,8 +2164,10 @@ function mountRegister(root) {
     return db.ingredients.filter(item => terms.every(term =>
       [item.id,item.name,item.group,item.variant,item.spec].filter(Boolean).join(" ").toLowerCase().includes(term))).slice(0,36).map(item => {
       const image = item.image || housingCardCatalogue({id:item.id,code:item.id})?.image;
+      const stats = componentPurchaseEntries(db, item.id);
+      const priceNote = Number.isFinite(stats.last) ? ` · Last: ${priced(stats.last)} · Avg: ${priced(stats.average)}` : "";
       return `<article class="po-result">${image ? `<img loading="lazy" src="${esc(image)}" alt="">` : ""}
-        <div><b>${esc(item.name)}</b><small>${esc(item.id)} · ${esc(item.unit)}${item.stockKind === "assembled" ? " · Assembled" : ""}</small></div>
+        <div><b>${esc(item.name)}</b><small>${esc(item.id)} · ${esc(item.unit)}${item.stockKind === "assembled" ? " · Assembled" : ""}${esc(priceNote)}</small></div>
         ${btn("+ Add","purchase-order-add",item.id,"mini")}</article>`;
     }).join("") || empty("No registered items match.");
   }
@@ -2108,9 +2207,11 @@ function mountRegister(root) {
   }
 
   const receiptDrafts = new Map();
-  let savingReceipts = false;
+  let savingReceipts = false, purchaseImportPreview = null, savingPurchaseImport = false;
+  let previousPurchaseFilter = "all", previousPurchaseQuery = "", previousPurchaseOffset = 0;
+  let linkSkuModalState = null;
   const receiptColumns = [
-    ["sku","Retina SKU",145],["product","Product Name",170],["photo","Thumbnail",100],
+    ["sku","Retina SKU",195],["product","Product Name",170],["photo","Thumbnail",100],
     ["description","Description as Billed",235],["supplier","Supplier",175],
     ["invoice","Invoice No.",125],["po","Purchase Order No.",145],["attachment","Bill / Attachment Link",190],["verified","PO Checked",98],["invoiceDate","Invoice Date",135],
     ["received","Received Date",135],["qty","Qty In",95],["unit","UoM",82],
@@ -2118,11 +2219,463 @@ function mountRegister(root) {
     ["condition","Condition",112],["lot","Batch Reference",140],["action","",90]
   ];
 
+  const purchaseTemplateHeaders = [
+    "Date","Invoice No.","Purchase Type","GST %","Currency","Exchange Rate",
+    "Supplier","Description as Billed","Retina SKU","Qty","UoM","Unit Cost",
+    "Discount","HSN","Bill / Attachment Link","Purchase Order No.",
+    "Freight (Taxable)","Freight (Exempt)","Rack No.","Crate / Carton No.","Condition","Batch Reference"
+  ];
+
+  function bomPartEntries() {
+    const seen = new Set(), out = [];
+    for (const [serial,sections] of Object.entries(housingBomMaster || {})) {
+      for (const rows of Object.values(sections || {})) {
+        for (const row of rows || []) {
+          const sku = String(row[3] || "").trim();
+          const desc = String(row[2] || "").trim();
+          if (!sku || /^see\b/i.test(sku) || seen.has(sku.toUpperCase())) continue;
+          seen.add(sku.toUpperCase());
+          out.push({id:sku,name:desc ? `${desc} (D.${serial})` : sku,group:"BOM Part",image:"",unit:String(row[5] || "piece").trim() || "piece",spec:`D.${serial}`});
+        }
+      }
+    }
+    return out;
+  }
+
+  function resolveSkuEntry(rawSku, fallbackName = "", fallbackUnit = "piece") {
+    const clean = String(rawSku || "").replace(/\s+/g," ").trim();
+    if (!clean) return {sku:"",catalogItem:null,item:null};
+    const candidates = [clean.toUpperCase()];
+    const drv = clean.match(/^D\.0\.0\.(\d+)$/i);
+    if (drv) candidates.push("D0.0." + drv[1]);
+    const led = clean.match(/^D\.0\.(\d+)$/i);
+    if (led) candidates.push("D0." + led[1] + ".0");
+    const hsg = clean.match(/^D(\d+)\.0\.0$/i);
+    if (hsg) candidates.push("D." + hsg[1]);
+    for (const code of candidates) {
+      const existing = db.ingredients.find(row => String(row.id || "").trim().toUpperCase() === code);
+      if (existing) return {sku:existing.id,catalogItem:null,item:existing};
+    }
+    for (const code of candidates) {
+      const cat = legacyProducts.find(row => String(row.code || "").trim().toUpperCase() === code || (row.aliases || []).includes(code));
+      if (cat) {
+        const canonical = String(cat.code || code).trim();
+        const catalogItem = {id:canonical,name:cat.name,group:cat.group === "LED" ? "LED Module" : cat.group,image:cat.image || "",unit:"piece"};
+        return {sku:canonical,catalogItem,item:catalogItem};
+      }
+    }
+    const bom = bomPartEntries().find(row => row.id.toUpperCase() === clean.toUpperCase());
+    if (bom) return {sku:bom.id,catalogItem:bom,item:bom};
+    const custom = {id:clean.slice(0,100),name:String(fallbackName || clean).slice(0,160),group:"Purchase Component",image:"",unit:String(fallbackUnit || "piece").slice(0,24) || "piece"};
+    return {sku:custom.id,catalogItem:custom,item:custom};
+  }
+
+  function allLinkableSkus() {
+    const map = new Map();
+    for (const item of db.ingredients || []) {
+      const key = String(item.id || "").trim().toUpperCase();
+      if (!key) continue;
+      map.set(key,{id:item.id,name:item.name,group:division(item.group),rawGroup:item.group,image:item.image || housingCardCatalogue({id:item.id,code:item.id})?.image || "",unit:item.unit || "piece",spec:item.spec || "",inStock:true,catalogItem:null});
+    }
+    for (const item of legacyProducts || []) {
+      const sku = String(item.code || "").trim();
+      const key = sku.toUpperCase();
+      if (!key || map.has(key) || (item.aliases || []).some(a => map.has(a))) continue;
+      const catalogItem = {id:sku,name:item.name,group:item.group === "LED" ? "LED Module" : item.group,image:item.image || "",unit:"piece"};
+      map.set(key,{id:sku,name:item.name,group:item.group,rawGroup:item.group,image:item.image || "",unit:"piece",spec:item.spec || "",inStock:false,catalogItem});
+    }
+    for (const bom of bomPartEntries()) {
+      const key = bom.id.toUpperCase();
+      if (!map.has(key)) map.set(key,{...bom,rawGroup:"BOM Part",inStock:false,catalogItem:bom});
+    }
+    return [...map.values()];
+  }
+
+  function parseCsvRows(input) {
+    const rows = []; let row = [], cell = "", quoted = false;
+    const s = String(input || "").replace(/^\uFEFF/,"");
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c === '"') {
+        if (quoted && s[i+1] === '"') { cell += '"'; i++; }
+        else quoted = !quoted;
+      } else if (c === ',' && !quoted) {
+        row.push(cell); cell = "";
+      } else if ((c === '\n' || c === '\r') && !quoted) {
+        if (c === '\r' && s[i+1] === '\n') i++;
+        row.push(cell);
+        if (row.some(v => String(v).trim())) rows.push(row);
+        row = []; cell = "";
+      } else cell += c;
+    }
+    if (quoted) throw Error("CSV has an unclosed quoted field.");
+    row.push(cell);
+    if (row.some(v => String(v).trim())) rows.push(row);
+    return rows;
+  }
+
+  function normalizePurchaseDate(value, preferMDY = false) {
+    if (value instanceof Date && !isNaN(value)) {
+      return [value.getFullYear(),String(value.getMonth()+1).padStart(2,"0"),String(value.getDate()).padStart(2,"0")].join("-");
+    }
+    const s = String(value ?? "").trim().replace(/\s+\d{1,2}:\d{2}(:\d{2})?$/,"");
+    if (!s) return "";
+    let iso = "";
+    let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    if (m) iso = `${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}`;
+    else if ((m = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/))) {
+      const first = Number(m[1]), second = Number(m[2]), year = m[3];
+      const useMDY = second > 12 || (first <= 12 && preferMDY);
+      const month = useMDY ? first : second, dayPart = useMDY ? second : first;
+      iso = `${year}-${String(month).padStart(2,"0")}-${String(dayPart).padStart(2,"0")}`;
+    } else if ((m = s.match(/^(\d{1,2})[- ]([a-z]{3})[- ](\d{4})$/i))) {
+      const idx = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"].indexOf(m[2].toLowerCase());
+      if (idx >= 0) iso = `${m[3]}-${String(idx+1).padStart(2,"0")}-${m[1].padStart(2,"0")}`;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || !Number.isFinite(Date.parse(iso)) || new Date(iso).toISOString().slice(0,10) !== iso) return "";
+    return iso;
+  }
+
+  function cleanUploadText(value, limit = 250) {
+    return String(value ?? "").replace(/\r?\n+/g," · ").replace(/\s+/g," ").trim().slice(0,limit);
+  }
+
+  function computeEffectiveCost(rawRate, rawDiscount, qty, rawCurrency = "", rawExRate = "") {
+    const rate = Number(String(rawRate ?? "").replace(/[₹,\s]/g,""));
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100000000) return null;
+    const ex = Number(String(rawExRate ?? "").replace(/[,\s]/g,""));
+    const curr = String(rawCurrency || "").trim().toUpperCase();
+    const baseRate = curr && curr !== "INR" && Number.isFinite(ex) && ex > 0 ? rate * ex : rate;
+    const disc = String(rawDiscount ?? "").trim();
+    let finalRate = baseRate;
+    if (disc && disc !== "0" && disc !== "0%") {
+      if (disc.endsWith("%")) {
+        const pct = Number(disc.slice(0,-1).trim());
+        if (Number.isFinite(pct) && pct >= 0 && pct <= 100) finalRate = baseRate * (1 - pct / 100);
+      } else {
+        const flat = Number(disc.replace(/[₹,\s]/g,""));
+        if (Number.isFinite(flat) && flat > 0 && qty > 0) finalRate = Math.max(0, baseRate - (curr && curr !== "INR" && Number.isFinite(ex) && ex > 0 ? flat * ex : flat) / qty);
+      }
+    }
+    return Math.round(finalRate * 100) / 100;
+  }
+
+  function purchaseRowErrors(row, checkReceipt = false) {
+    const errors = [];
+    if (!row.description) errors.push("Enter description");
+    if (!row.supplier) errors.push("Enter supplier");
+    if (!row.invoice) errors.push("Enter invoice no.");
+    if (!normalizePurchaseDate(row.invoiceDate)) errors.push("Enter valid date");
+    if (!Number.isFinite(row.qty) || row.qty <= 0 || row.qty > 1000000) errors.push("Enter positive qty");
+    if (row.cost !== null && (!Number.isFinite(row.cost) || row.cost < 0 || row.cost > 100000000)) errors.push("Invalid unit cost");
+    if (row.attachment && !/^https?:\/\/[^\s]+$/i.test(row.attachment)) errors.push("Invalid bill link");
+    if (checkReceipt) {
+      if (!row.sku || !resolveSkuEntry(row.sku, row.description, row.unit).sku) errors.push("Link Retina SKU for stock check-in");
+      if (!row.po) errors.push("Enter PO No. for check-in");
+    }
+    return errors;
+  }
+
+  function parsePurchaseUploadMatrix(matrix, sourceLabel, readDateFn, defaultKind = "Component") {
+    const norm = v => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g,"");
+    const headerIndex = matrix.findIndex(row => {
+      const cols = row.map(norm);
+      return cols.some(c => ["purchasetype","descriptionasbilled","ldescription","idescription","description"].includes(c)) &&
+        cols.some(c => ["date","invoicedate","invoiceno","supplier","lpurchasername"].includes(c));
+    });
+    if (headerIndex < 0) throw Error("No purchase header row found. Use Download Template or export your Purchase Form sheet.");
+    const rawHeaders = matrix[headerIndex].map(v => String(v ?? "").trim());
+    const normHeaders = rawHeaders.map(norm);
+    const isGoogleForm = rawHeaders.some(h => /^\(L\)\s*/i.test(h)) && rawHeaders.some(h => /^Purchase Type$/i.test(h));
+    let preferMDY = isGoogleForm;
+    if (!preferMDY) {
+      const dateColIdx = normHeaders.findIndex(c => ["date","invoicedate"].includes(c));
+      if (dateColIdx >= 0) {
+        preferMDY = matrix.slice(headerIndex + 1).some(r => {
+          const m = String(r[dateColIdx] ?? "").trim().match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+          return m && Number(m[2]) > 12;
+        });
+      }
+    }
+    const findCol = (names) => {
+      for (const name of names) {
+        const key = norm(name);
+        const idx = normHeaders.findIndex(c => c === key);
+        if (idx >= 0) return idx;
+      }
+      return -1;
+    };
+    const exactCol = (label) => rawHeaders.findIndex(h => h.toLowerCase() === label.toLowerCase());
+    const out = [];
+    for (let i = headerIndex + 1; i < matrix.length; i++) {
+      const cells = matrix[i];
+      if (!cells || !cells.some(v => String(v ?? "").trim())) continue;
+      let invoiceDate = "", received = "", invoice = "", purchaseType = "", supplier = "", description = "", rawSku = "", qty = 0, unit = "piece", cost = null, po = "", attachment = "", room = "", shelf = "", condition = "New", lot = "";
+      if (isGoogleForm) {
+        const g = label => { const idx = exactCol(label); return idx >= 0 ? cells[idx] : ""; };
+        purchaseType = cleanUploadText(g("Purchase Type"), 40) || "Local";
+        const prefixMap = {International:"(I)",Local:"(L)","Credit Note":"(CN)","Debit Note":"(DN)"};
+        const pf = prefixMap[purchaseType] || "(L)";
+        invoiceDate = readDateFn(g("Date"), preferMDY);
+        received = invoiceDate;
+        invoice = cleanUploadText(g("Invoice No."));
+        supplier = cleanUploadText(g(`${pf} Purchaser Name`));
+        description = cleanUploadText(g(`${pf} Description`));
+        rawSku = cleanUploadText(g(`${pf} SKU Code`), 100);
+        qty = Number(String(g(`${pf} Qty.`) ?? "").replace(/[,\s]/g,""));
+        const rawRate = g(`${pf} Rate`), rawDisc = g(`${pf} Discount`);
+        const rawCurr = pf === "(I)" ? g("(I) Currency") : "INR";
+        const rawEx = pf === "(I)" ? g("(I) Exchange Rate") : "";
+        cost = computeEffectiveCost(rawRate, rawDisc, qty, rawCurr, rawEx);
+        attachment = String(g(`${pf} Attachment`) ?? "").trim().slice(0,2048);
+      } else {
+        const col = names => { const idx = findCol(names); return idx >= 0 ? cells[idx] : ""; };
+        purchaseType = cleanUploadText(col(["Purchase Type","Type"]), 40) || "Local";
+        invoiceDate = readDateFn(col(["Invoice Date","Date"]), preferMDY);
+        received = readDateFn(col(["Received Date"]), preferMDY) || invoiceDate;
+        if (!invoiceDate && received) invoiceDate = received;
+        invoice = cleanUploadText(col(["Invoice No.","Invoice No","Invoice","Bill Number","Bill No."]));
+        supplier = cleanUploadText(col(["Supplier","Supplier / Purchaser Name","Purchaser Name","Vendor","Party / Individual","Party"]));
+        description = cleanUploadText(col(["Description as Billed","Description","Item","Product Name","Item / Service"]));
+        rawSku = cleanUploadText(col(["Retina SKU","SKU Code","SKU","Retina Code"]), 100);
+        qty = Number(String(col(["Qty","Qty In","Quantity","Qty."]) ?? "").replace(/[,\s]/g,""));
+        unit = cleanUploadText(col(["UoM","Unit"]), 24) || "piece";
+        cost = computeEffectiveCost(col(["Unit Cost","Rate / Unit Cost","Rate","Unit Price","Price"]), col(["Discount"]), qty, col(["Currency"]), col(["Exchange Rate"]));
+        po = cleanUploadText(col(["Purchase Order No.","PO No.","PO"]), 120);
+        attachment = String(col(["Bill / Attachment Link","Attachment Link","Attachment URL","Attachment"]) ?? "").trim().slice(0,2048);
+        room = cleanUploadText(col(["Rack No.","Rack"]));
+        shelf = cleanUploadText(col(["Crate / Carton No.","Crate","Shelf"]));
+        condition = cleanUploadText(col(["Condition"]), 20) || "New";
+        lot = cleanUploadText(col(["Batch Reference","Batch","Lot"]));
+      }
+      const matched = resolveSkuEntry(rawSku, description, unit);
+      out.push({
+        id:uid(), sourceRow:i+1, sourceLabel, selected:true,
+        sku:matched.sku, catalogItem:matched.catalogItem,
+        description, supplier, invoice, po, attachment,
+        invoiceDate, received, qty:Number.isFinite(qty) ? qty : 0,
+        unit:matched.item?.unit || unit || "piece",
+        cost, room, shelf,
+        condition:["New","Used","Damaged"].includes(condition) ? condition : "New",
+        lot, purchaseType, kind:defaultKind
+      });
+    }
+    if (!out.length) throw Error("No purchase rows were found in the uploaded file.");
+    return out;
+  }
+
+  async function parsePurchaseUploadFiles(files, defaultKind = "Component") {
+    const all = [];
+    for (const file of files) {
+      if (file.size > 8 * 1024 * 1024) throw Error("Use a file smaller than 8 MB.");
+      if (/\.csv$/i.test(file.name)) {
+        const matrix = parseCsvRows(await file.text());
+        all.push(...parsePurchaseUploadMatrix(matrix, file.name, normalizePurchaseDate, defaultKind));
+        continue;
+      }
+      if (!/\.xlsx?$/i.test(file.name)) throw Error("Choose a CSV, XLS, or XLSX file.");
+      const X = window.XLSX;
+      if (!X) throw Error("Spreadsheet parser is still loading. Please retry in a second.");
+      const book = X.read(await file.arrayBuffer(), {type:"array", cellDates:false, sheetRows:10002});
+      let matched = null;
+      for (const sheetName of book.SheetNames) {
+        const sheet = book.Sheets[sheetName];
+        if (!sheet["!ref"]) continue;
+        const matrix = X.utils.sheet_to_json(sheet, {header:1, defval:"", raw:true});
+        try {
+          const parsed = parsePurchaseUploadMatrix(matrix, `${file.name} / ${sheetName}`, (value, preferMDY) => {
+            if (typeof value === "number" && value > 10000) {
+              const nearestDay = Math.round(value);
+              const serial = Math.abs(value - nearestDay) < 1e-9 ? nearestDay : value;
+              const d = X.SSF.parse_date_code(serial, {date1904:!!book.Workbook?.WBProps?.date1904});
+              return d ? normalizePurchaseDate([d.y,d.m,d.d].join("-")) : "";
+            }
+            return normalizePurchaseDate(value, preferMDY);
+          }, defaultKind);
+          matched = parsed;
+          break;
+        } catch (err) {
+          if (!/No purchase header row found/i.test(err.message)) throw err;
+        }
+      }
+      if (!matched) throw Error(`No purchase rows found in ${file.name}.`);
+      all.push(...matched);
+    }
+    return all;
+  }
+
+  function downloadPurchaseTemplate(format = "xlsx") {
+    if (format === "csv") {
+      const content = "\uFEFF" + purchaseTemplateHeaders.map(v => `"${v.replaceAll('"','""')}"`).join(",") + "\r\n";
+      downloadProductFile(new Blob([content],{type:"text/csv;charset=utf-8"}), "Retina_Purchase_Upload_Template.csv");
+      return;
+    }
+    const X = window.XLSX;
+    if (!X) throw Error("Spreadsheet generator is still loading. Please retry in a second.");
+    const book = X.utils.book_new();
+    const sheet = X.utils.aoa_to_sheet([purchaseTemplateHeaders]);
+    sheet["!cols"] = purchaseTemplateHeaders.map(h => ({wch:Math.max(16,h.length + 3)}));
+    X.utils.book_append_sheet(book, sheet, "Purchase Upload");
+    X.writeFile(book, `Retina_Purchase_Upload_Template.${format}`, {bookType:format === "xls" ? "biff8" : "xlsx"});
+  }
+
+  function purchaseImportReviewMarkup() {
+    if (!purchaseImportPreview) return "";
+    const checkReceipt = purchaseImportPreview.mode === "receipts";
+    const selected = purchaseImportPreview.rows.filter(r => r.selected);
+    const invalidCount = selected.filter(r => purchaseRowErrors(r, checkReceipt).length > 0).length;
+    const unlinkedCount = selected.filter(r => !r.sku).length;
+    const rowsHtml = purchaseImportPreview.rows.slice(0,250).map((row,index) => {
+      const errs = purchaseRowErrors(row, checkReceipt);
+      return `<tr data-import-row="${esc(row.id)}">
+        <td><input type="checkbox" data-import-select="${esc(row.id)}" ${row.selected ? "checked" : ""}></td>
+        <td>${row.sourceRow}</td>
+        <td>${row.sku ? `<strong>${esc(row.sku)}</strong> ${btn("Change SKU","import-link-sku",row.id,"mini")}` : `— ${btn("Link SKU","import-link-sku",row.id,"mini")}`}</td>
+        <td>${esc(row.description)}</td>
+        <td>${esc(row.supplier)}</td>
+        <td>${esc(row.invoice)}</td>
+        <td>${esc(row.invoiceDate || "—")}</td>
+        <td>${esc(row.qty)} ${esc(row.unit)}</td>
+        <td>${row.cost == null ? "—" : priced(row.cost)}</td>
+        <td class="${errs.length ? "error" : ""}">${errs.length ? esc(errs.join(" · ")) : (row.sku ? "Ready" : "Ready · Link SKU after upload")}</td>
+      </tr>`;
+    }).join("");
+    const extraNote = purchaseImportPreview.rows.length > 250 ? `<p class="muted">Showing first 250 of ${purchaseImportPreview.rows.length} rows in preview. All ${selected.length} selected rows will be uploaded in batches.</p>` : "";
+    return `<div class="purchase-import-review">
+      <h3>Review Uploaded Purchases (${purchaseImportPreview.rows.length} rows)</h3>
+      <p class="muted">${selected.length} selected · ${unlinkedCount} without Retina SKU (can be linked after upload with Link SKU) · ${invalidCount} need attention.</p>
+      ${purchaseImportPreview.targetPage === 1 ? `<div class="purchase-import-modes">
+        <label><input type="radio" name="importMode" value="history" ${!checkReceipt ? "checked" : ""}> Previous purchases (history, Last Purchase Price &amp; Avg. Price)</label>
+        <label><input type="radio" name="importMode" value="receipts" ${checkReceipt ? "checked" : ""}> Load into Purchase Receipts drafts (for Warehouse Check-in)</label>
+      </div>` : ""}
+      ${extraNote}
+      ${grid(["Use","Row","Retina SKU","Description as Billed","Supplier","Invoice No.","Date","Qty","Unit Cost (INR)","Status"], rowsHtml)}
+      <p id="purchase-import-error" class="error" role="alert"></p>
+      <div class="row">
+        <button type="button" class="btn primary" data-action="confirm-purchase-import" ${savingPurchaseImport || !selected.length || invalidCount ? "disabled" : ""}>${savingPurchaseImport ? "Uploading…" : `Upload ${selected.length} purchases`}</button>
+        ${btn("Cancel","cancel-purchase-import")}
+      </div>
+    </div>`;
+  }
+
+  function uploadedPreviousPurchasesPanel() {
+    const all = (db.previousPurchases || []).slice().reverse();
+    if (!all.length) return "";
+    const unlinkedCount = all.filter(r => !String(r.sku || "").trim()).length;
+    const linkedCount = all.length - unlinkedCount;
+    const q = previousPurchaseQuery.trim().toLowerCase();
+    const filtered = all.filter(row => {
+      if (previousPurchaseFilter === "unlinked" && String(row.sku || "").trim()) return false;
+      if (previousPurchaseFilter === "linked" && !String(row.sku || "").trim()) return false;
+      if (!q) return true;
+      const item = row.sku ? find(db.ingredients, row.sku) : null;
+      return [row.sku, item?.name, row.description, row.supplier, row.invoice, row.po, row.purchaseType].filter(Boolean).join(" ").toLowerCase().includes(q);
+    });
+    const pageSize = 100;
+    const maxOffset = Math.max(0, Math.floor((filtered.length - 1) / pageSize) * pageSize);
+    if (previousPurchaseOffset > maxOffset) previousPurchaseOffset = maxOffset;
+    const slice = filtered.slice(previousPurchaseOffset, previousPurchaseOffset + pageSize);
+    const rowsHtml = slice.map(row => {
+      const item = row.sku ? find(db.ingredients, row.sku) : null;
+      const image = item?.image || (row.sku && housingCardCatalogue({id:row.sku,code:row.sku})?.image);
+      const skuCell = `${item ? btn(item.id,"component-details",item.id,"mini") : (row.sku ? `<strong>${esc(row.sku)}</strong>` : "—")}
+        ${canReceive ? btn(row.sku ? "Change SKU" : "Link SKU","purchase-link-sku",row.id,"mini") : ""}`;
+      return `<tr>
+        <td><div class="sku-cell-wrap">${skuCell}</div></td>
+        <td>${esc(item?.name || "—")}</td>
+        <td>${image ? `<img src="${esc(image)}" alt="" loading="lazy">` : "—"}</td>
+        <td>${esc(row.description)}</td>
+        <td>${esc(row.supplier)}</td>
+        <td>${esc(row.invoice)}</td>
+        <td>${esc(row.invoiceDate || "—")}</td>
+        <td>${esc(row.purchaseType || "Local")}</td>
+        <td>${esc(row.qty)} ${esc(row.unit || "")}</td>
+        <td>${row.cost == null ? "—" : priced(row.cost)}</td>
+        <td>${row.attachment ? `<a href="${esc(row.attachment)}" target="_blank" rel="noopener noreferrer">Bill</a>` : "—"}</td>
+        <td>${canReceive ? btn("Remove","delete-previous-purchase",row.id,"mini") : ""}</td>
+      </tr>`;
+    }).join("");
+    const controls = `<div class="purchase-history-controls">
+      <button type="button" class="btn mini" data-action="prev-purchase-filter" data-id="all" aria-pressed="${previousPurchaseFilter === "all"}">All (${all.length})</button>
+      <button type="button" class="btn mini" data-action="prev-purchase-filter" data-id="unlinked" aria-pressed="${previousPurchaseFilter === "unlinked"}">Needs SKU Link (${unlinkedCount})</button>
+      <button type="button" class="btn mini" data-action="prev-purchase-filter" data-id="linked" aria-pressed="${previousPurchaseFilter === "linked"}">Linked (${linkedCount})</button>
+      <input type="search" id="previous-purchase-search" placeholder="Search SKU, description, supplier, invoice…" value="${esc(previousPurchaseQuery)}">
+    </div>`;
+    const pager = filtered.length > pageSize ? `<div class="row receipt-controls">
+      ${previousPurchaseOffset > 0 ? btn("Previous 100","prev-purchase-page",String(Math.max(0,previousPurchaseOffset - pageSize)),"mini") : ""}
+      <span class="muted">Showing ${previousPurchaseOffset + 1}–${Math.min(filtered.length, previousPurchaseOffset + pageSize)} of ${filtered.length}</span>
+      ${previousPurchaseOffset + pageSize < filtered.length ? btn("Next 100","prev-purchase-page",String(previousPurchaseOffset + pageSize),"mini") : ""}
+    </div>` : "";
+    return panel("","Uploaded Previous Purchases",
+      controls + pager + (rowsHtml ? housingDatabaseGrid("Uploaded Previous Purchases",[205,175,85,245,180,135,105,110,95,110,75,90],
+        ["Retina SKU","Product Name","Thumbnail","Description as Billed","Supplier","Invoice No.","Invoice Date","Type","Qty","Unit Cost","Bill",""].map(l => `<th scope="col">${esc(l)}</th>`).join(""), rowsHtml)
+        : empty("No uploaded previous purchases match this filter.")));
+  }
+
+  function linkSkuListMarkup() {
+    if (!linkSkuModalState) return "";
+    const { query = "", category = "All", items } = linkSkuModalState;
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const filtered = items.filter(item => {
+      if (category === "Stockroom" && !item.inStock) return false;
+      if (["Housing","LED","Driver"].includes(category) && item.group !== category) return false;
+      if (category === "BOM" && item.rawGroup !== "BOM Part") return false;
+      return terms.every(t => [item.id,item.name,item.group,item.spec].filter(Boolean).join(" ").toLowerCase().includes(t));
+    });
+    const shown = filtered.slice(0,80);
+    return `<p class="muted">${filtered.length} matching SKU(s)${filtered.length > 80 ? " · showing first 80, refine search to narrow down" : ""}.</p>
+      <div class="link-sku-list">${shown.map(item => `<div class="link-sku-row">
+        <div>${item.image ? `<img src="${esc(item.image)}" alt="" loading="lazy">` : ""}</div>
+        <strong>${esc(item.id)}</strong>
+        <div><div>${esc(item.name)}</div><small class="muted">${esc([item.inStock ? "Stockroom" : item.group, item.spec].filter(Boolean).join(" · "))}</small></div>
+        ${btn("Link SKU","select-link-sku",item.id,"mini primary")}
+      </div>`).join("") || empty("No matching Retina SKUs found.")}</div>`;
+  }
+
+  function openLinkSkuModal(mode, rowId) {
+    const items = allLinkableSkus();
+    let title = "Link Retina SKU", subtitle = "", currentSku = "", sameDescIds = [];
+    if (mode === "previous") {
+      const row = find(db.previousPurchases || [], rowId);
+      if (!row) return;
+      subtitle = `${row.description} · ${row.supplier} · ${row.invoice}`;
+      currentSku = row.sku || "";
+      sameDescIds = (db.previousPurchases || []).filter(r => r.id !== row.id && !r.sku &&
+        r.description.trim().toLowerCase() === row.description.trim().toLowerCase()).map(r => r.id);
+    } else if (mode === "import") {
+      const row = purchaseImportPreview?.rows.find(r => r.id === rowId);
+      if (!row) return;
+      subtitle = `${row.description} · ${row.supplier} · ${row.invoice}`;
+      currentSku = row.sku || "";
+      sameDescIds = (purchaseImportPreview.rows || []).filter(r => r.id !== row.id && !r.sku &&
+        r.description.trim().toLowerCase() === row.description.trim().toLowerCase()).map(r => r.id);
+    } else if (mode === "draft") {
+      const row = receiptDrafts.get(rowId);
+      if (!row) return;
+      subtitle = row.description || "Purchase receipt row";
+      currentSku = row.sku || "";
+    }
+    linkSkuModalState = { mode, rowId, query:"", category:"All", items, sameDescIds };
+    const categories = ["All","Stockroom","Housing","LED","Driver","BOM"];
+    const sameNote = sameDescIds.length ? `<label class="link-sku-check"><input type="checkbox" id="link-sku-apply-same" checked> Also link ${sameDescIds.length} other unlinked row(s) with the same description</label>` : "";
+    modal(title,
+      `<p><strong>${esc(subtitle)}</strong>${currentSku ? ` · Current SKU: <code>${esc(currentSku)}</code>` : ""}</p>
+      ${sameNote}
+      <label>Search Retina SKU or component name<input type="search" id="link-sku-search" placeholder="e.g. D.10, D0.0.106, Driver, Housing…" autofocus></label>
+      <div class="link-sku-filters" role="group" aria-label="SKU category">${categories.map(cat =>
+        `<button type="button" class="btn mini" data-action="link-sku-category" data-id="${cat}" aria-pressed="${cat === "All"}">${cat}</button>`).join("")}</div>
+      <div id="link-sku-results">${linkSkuListMarkup()}</div>
+      ${currentSku ? `<div class="row">${btn("Clear / Unlink SKU","select-link-sku","","mini")}</div>` : ""}`,
+      null);
+    $("link-sku-search")?.focus();
+  }
+
   function purchaseReceiptGrid() {
     const draftRows = [...receiptDrafts.values()].map(draft => {
       const exact = db.ingredients.find(row => row.id.toUpperCase() === draft.sku.trim().toUpperCase());
       const image = exact?.image || (exact && housingCardCatalogue({id:exact.id,code:exact.id})?.image);
       return `<tr data-receipt-row="${esc(draft.id)}">${receiptColumns.map(([key,label]) => {
+        if (key === "sku") return `<td><div class="sku-cell-wrap"><input type="text" aria-label="${esc(label)}" data-receipt-field="sku" value="${esc(draft.sku || "")}" list="receipt-sku-list" autocomplete="off">${!exact ? btn("Link SKU","draft-link-sku",draft.id,"mini") : ""}</div></td>`;
         if (key === "product") return `<td data-receipt-name>${esc(exact?.name || "—")}</td>`;
         if (key === "photo") return `<td data-receipt-photo>${image ? `<img src="${esc(image)}" alt="">` : "—"}</td>`;
         if (key === "unit") return `<td data-receipt-unit>${esc(exact?.unit || "—")}</td>`;
@@ -2133,8 +2686,7 @@ function mountRegister(root) {
           ${["New","Used","Damaged"].map(value => `<option ${draft.condition === value ? "selected" : ""}>${value}</option>`).join("")}
           </select></td>`;
         const type = ["invoiceDate","received"].includes(key) ? "date" : ["qty","cost"].includes(key) ? "number" : "text";
-        const attrs = key === "sku" ? 'list="receipt-sku-list" autocomplete="off"' :
-          type === "number" ? 'min="0" step="0.001"' : 'maxlength="250"';
+        const attrs = type === "number" ? 'min="0" step="0.001"' : 'maxlength="250"';
         return `<td><input type="${type}" aria-label="${esc(label)}" data-receipt-field="${key}" value="${esc(draft[key] || "")}" ${attrs}></td>`;
       }).join("")}</tr>`;
     }).join("");
@@ -2151,6 +2703,9 @@ function mountRegister(root) {
     const controls = canReceive ? `<div class="row receipt-controls">
       ${btn("+ Add Row","receive")}
       ${receiptDrafts.size ? btn("Send for Check-in","save-receipt-rows","","primary") : ""}
+      ${btn("Download Template","download-purchase-template")}
+      ${btn("Upload","upload-purchase-template","component")}
+      <input type="file" id="purchase-upload-input" accept=".csv,.xls,.xlsx" multiple hidden>
     </div>` : "";
     const pendingRows = (db.pendingPurchaseReceipts || []).map(row => {
       const item = find(db.ingredients,row.sku);
@@ -2167,9 +2722,11 @@ function mountRegister(root) {
           `<th scope="col">${esc(label)}</th>`).join(""),pendingRows)) : "";
     return `<section id="purchase-receipts">${pending}${panel("","Purchase Receipts",
       controls + skuList + `<p id="receipt-error" class="error" role="alert"></p>` +
+      (purchaseImportPreview?.targetPage === 1 ? purchaseImportReviewMarkup() : "") +
       (draftRows || posted ? housingDatabaseGrid("Purchase Receipts",receiptColumns.map(col => col[2]),
         receiptColumns.map(col => `<th scope="col">${esc(col[1])}</th>`).join(""),draftRows+posted)
-        : empty("Add a row to enter a purchase receipt.")))}</section>`;
+        : empty("Add a row to enter a purchase receipt, or click Upload to import previous purchases.")))}
+      ${uploadedPreviousPurchasesPanel()}</section>`;
   }
 
   function captureReceiptCell(event) {
@@ -4954,6 +5511,136 @@ function mountRegister(root) {
       document.body.append(frame);
     },
 
+    "download-purchase-template": () => downloadPurchaseTemplate("xlsx"),
+    "upload-purchase-template": id => {
+      const target = id === "general" ? $("general-purchase-upload-input") : $("purchase-upload-input");
+      if (target) { target.value = ""; target.click(); }
+    },
+    "cancel-purchase-import": () => { purchaseImportPreview = null; render(); },
+    "confirm-purchase-import": async (_id, button) => {
+      if (!purchaseImportPreview || savingPurchaseImport) return;
+      const selected = purchaseImportPreview.rows.filter(r => r.selected);
+      if (!selected.length) return;
+      const checkReceipt = purchaseImportPreview.mode === "receipts";
+      if (selected.some(r => purchaseRowErrors(r, checkReceipt).length)) {
+        if ($("purchase-import-error")) $("purchase-import-error").textContent = "Resolve highlighted row errors before uploading.";
+        return;
+      }
+      if (checkReceipt) {
+        for (const r of selected) {
+          if (r.catalogItem && !find(db.ingredients, r.sku)) db.ingredients.push({...r.catalogItem, min:0, life:365});
+          receiptDrafts.set(r.id, {id:r.id, sku:r.sku, description:r.description, supplier:r.supplier, invoice:r.invoice, po:r.po,
+            attachment:r.attachment, invoiceDate:r.invoiceDate, received:r.received || r.invoiceDate, qty:String(r.qty),
+            cost:r.cost == null ? "" : String(r.cost), room:r.room, shelf:r.shelf, condition:r.condition || "New", lot:r.lot, verified:false});
+        }
+        purchaseImportPreview = null;
+        render();
+        note(`Loaded ${selected.length} rows into Purchase Receipts drafts.`);
+        return;
+      }
+      savingPurchaseImport = true;
+      if (button) button.disabled = true;
+      try {
+        const chunkSize = 200;
+        for (let offset = 0; offset < selected.length; offset += chunkSize) {
+          const chunk = selected.slice(offset, offset + chunkSize);
+          const catalogItems = [];
+          const seenCat = new Set();
+          for (const row of chunk) {
+            if (row.catalogItem && !seenCat.has(row.catalogItem.id.toUpperCase())) {
+              seenCat.add(row.catalogItem.id.toUpperCase());
+              catalogItems.push(row.catalogItem);
+            }
+          }
+          note(`Uploading previous purchases (${offset + 1}–${Math.min(selected.length, offset + chunkSize)} of ${selected.length})…`);
+          await productionRequest("purchaseHistoryImport", {
+            estimate: {
+              kind: purchaseImportPreview.kind,
+              catalogItems,
+              rows: chunk.map(({catalogItem, sourceRow, sourceLabel, selected: _s, ...rest}) => rest)
+            }
+          });
+        }
+        purchaseImportPreview = null;
+        await loadProduction();
+        note(`Uploaded ${selected.length} previous purchase row(s).`);
+      } catch (error) {
+        if ($("purchase-import-error")) $("purchase-import-error").textContent = error.message;
+        else note(error.message);
+      } finally {
+        savingPurchaseImport = false;
+        if (button?.isConnected) button.disabled = false;
+      }
+    },
+    "purchase-link-sku": id => openLinkSkuModal("previous", id),
+    "import-link-sku": id => openLinkSkuModal("import", id),
+    "draft-link-sku": id => openLinkSkuModal("draft", id),
+    "link-sku-category": (cat, button) => {
+      if (!linkSkuModalState) return;
+      linkSkuModalState.category = cat;
+      const box = $("link-sku-results");
+      if (box) box.innerHTML = linkSkuListMarkup();
+      for (const b of $("dialog").querySelectorAll('[data-action="link-sku-category"]')) {
+        b.setAttribute("aria-pressed", String(b.dataset.id === cat));
+      }
+    },
+    "select-link-sku": async (sku, button) => {
+      if (!linkSkuModalState) return;
+      const { mode, rowId, items, sameDescIds } = linkSkuModalState;
+      const chosen = sku ? items.find(i => i.id === sku) : null;
+      const applySame = Boolean($("link-sku-apply-same")?.checked);
+      const ids = applySame && sku ? [rowId, ...sameDescIds] : [rowId];
+      if (mode === "draft") {
+        const draft = receiptDrafts.get(rowId);
+        if (draft && chosen) {
+          if (chosen.catalogItem && !find(db.ingredients, chosen.id)) db.ingredients.push({...chosen.catalogItem, min:0, life:365});
+          draft.sku = chosen.id;
+        }
+        linkSkuModalState = null;
+        $("dialog").close();
+        render();
+        return;
+      }
+      if (mode === "import") {
+        const idSet = new Set(ids);
+        for (const r of purchaseImportPreview?.rows || []) {
+          if (!idSet.has(r.id)) continue;
+          r.sku = chosen ? chosen.id : "";
+          r.catalogItem = chosen?.catalogItem || null;
+          if (chosen?.unit) r.unit = chosen.unit;
+        }
+        linkSkuModalState = null;
+        $("dialog").close();
+        render();
+        return;
+      }
+      if (button) button.disabled = true;
+      try {
+        await productionRequest("purchaseHistoryLinkSku", {
+          estimate: {
+            ids,
+            sku: chosen ? chosen.id : "",
+            catalogItem: chosen?.catalogItem || null
+          }
+        });
+        linkSkuModalState = null;
+        $("dialog").close();
+        await loadProduction();
+        note(chosen ? `Linked ${ids.length} purchase row(s) to SKU ${chosen.id}.` : "Cleared SKU link.");
+      } finally {
+        if (button?.isConnected) button.disabled = false;
+      }
+    },
+    "prev-purchase-filter": id => { previousPurchaseFilter = id; previousPurchaseOffset = 0; render(); },
+    "prev-purchase-page": id => { previousPurchaseOffset = Math.max(0, Number(id) || 0); render(); },
+    "delete-previous-purchase": id => {
+      const row = find(db.previousPurchases || [], id);
+      if (!row) return;
+      modal("Remove Uploaded Purchase", `<p>${esc(row.description)} · ${esc(row.supplier)} · ${esc(row.invoice)}</p>`, async () => {
+        await productionRequest("purchaseHistoryDelete", {estimate:{id}});
+        await loadProduction();
+      }, "Remove");
+    },
     "checkin-purchase-row": async (id,button) => {
       if (!canDispatch) return;
       const row = button.closest("[data-checkin-id]");
@@ -5216,6 +5903,51 @@ function mountRegister(root) {
       catalogState[page].query = event.target.value;
       catalogState[page].offset = {};
       applyCatalogFilter();
+    }
+    if (event.target.id === "previous-purchase-search") {
+      previousPurchaseQuery = event.target.value;
+      previousPurchaseOffset = 0;
+      const pos = event.target.selectionStart;
+      render();
+      const input = $("previous-purchase-search");
+      if (input) { input.focus(); input.setSelectionRange(pos, pos); }
+    }
+    if (event.target.id === "general-price-query") {
+      generalPriceQuery = event.target.value;
+      const box = $("general-price-matches");
+      if (box) box.innerHTML = generalPriceQuery.trim() ? purchaseInvoiceMatches(generalPriceQuery) : empty("Search any general product above to check its last purchase price and average price.");
+    }
+    if (event.target.id === "link-sku-search" && linkSkuModalState) {
+      linkSkuModalState.query = event.target.value;
+      const box = $("link-sku-results");
+      if (box) box.innerHTML = linkSkuListMarkup();
+    }
+  });
+
+  listen(root, "change", async event => {
+    if (event.target.id === "purchase-upload-input" || event.target.id === "general-purchase-upload-input") {
+      const files = [...(event.target.files || [])];
+      if (!files.length) return;
+      const isGeneral = event.target.id === "general-purchase-upload-input";
+      try {
+        note("Reading uploaded purchase sheet…");
+        const rows = await parsePurchaseUploadFiles(files, isGeneral ? "General" : "Component");
+        purchaseImportPreview = {mode:"history", kind:isGeneral ? "General" : "Component", targetPage:isGeneral ? 22 : 1, rows};
+        render();
+        note(`Loaded ${rows.length} purchase row(s) for review.`);
+      } catch (error) {
+        note(error.message);
+      }
+      return;
+    }
+    if (event.target.matches?.("[data-import-select]") && purchaseImportPreview) {
+      const row = purchaseImportPreview.rows.find(r => r.id === event.target.dataset.importSelect);
+      if (row) { row.selected = event.target.checked; render(); }
+      return;
+    }
+    if (event.target.name === "importMode" && purchaseImportPreview) {
+      purchaseImportPreview.mode = event.target.value;
+      render();
     }
   });
 

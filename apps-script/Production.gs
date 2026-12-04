@@ -8,7 +8,7 @@ function productionRegister_(input) {
   var chunkSize = 40000;
   var chunkCount = 30;
   var fieldCount = 3 + chunkCount;
-  var salesMutation = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive','invoicePayment','salesProjectCreate'].indexOf(input.action) !== -1;
+  var salesMutation = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive', 'purchaseHistoryImport', 'purchaseHistoryLinkSku', 'purchaseHistoryDelete','invoicePayment','salesProjectCreate'].indexOf(input.action) !== -1;
   var isSave = input.action === 'productionSave' || salesMutation;
   var encoded = '';
   if (isSave && !salesMutation) {
@@ -76,6 +76,9 @@ function productionRegister_(input) {
 
 function retinaEstimateMutation_(state, input) {
   var data = input.estimate || {};
+  if (input.action === 'purchaseHistoryImport') return retinaImportPreviousPurchases_(state,data,input.email);
+  if (input.action === 'purchaseHistoryLinkSku') return retinaLinkPreviousPurchaseSku_(state,data);
+  if (input.action === 'purchaseHistoryDelete') return retinaDeletePreviousPurchase_(state,data);
   if (input.action === 'generalPurchaseBill') return retinaGeneralBill_(state,input);
   if (input.action === 'generalPurchaseRequest') return retinaGeneralRequest_(state,input);
   if (input.action === 'purchaseOrderSave' || input.action === 'purchaseOrderRelease') return retinaPurchaseOrder_(state,input);
@@ -513,4 +516,150 @@ function retinaGeneralBill_(state,input) {
     price:cents/100,currency:order.currency,unit:request.unit,attachment:attachment,recordedBy:input.email};
   request.status='Bill recorded';
   return request;
+}
+
+function retinaBuildCatalogMap_(catalogItems) {
+  var map = new Map();
+  if (!Array.isArray(catalogItems)) return map;
+  var clean = function(value) { return String(value == null ? '' : value).trim(); };
+  catalogItems.slice(0,250).forEach(function(item) {
+    var id = clean(item && item.id).slice(0,100);
+    var name = clean(item && item.name).slice(0,160);
+    if (!id || !name) return;
+    var image = clean(item.image).slice(0,500);
+    if (image && !/^(https?:\/\/|\/production\/|data:image\/)/i.test(image)) image = '';
+    map.set(id.toUpperCase(),{
+      id:id,
+      name:name,
+      group:clean(item.group || 'Housing').slice(0,60) || 'Housing',
+      image:image,
+      unit:clean(item.unit || 'piece').slice(0,24) || 'piece'
+    });
+  });
+  return map;
+}
+
+function retinaEnsureIngredient_(state, sku, catalogMap) {
+  var key = String(sku || '').trim().toUpperCase();
+  if (!key) return null;
+  state.ingredients = state.ingredients || [];
+  var existing = state.ingredients.find(function(row) { return String(row.id || '').trim().toUpperCase() === key; });
+  if (existing) return existing;
+  var cat = catalogMap && catalogMap.get(key);
+  if (!cat) return null;
+  var created = {id:cat.id,name:cat.name,group:cat.group,image:cat.image,unit:cat.unit || 'piece',min:0,life:365};
+  state.ingredients.push(created);
+  return created;
+}
+
+function retinaImportPreviousPurchases_(state, data, email) {
+  var rows = data && data.rows;
+  if (!Array.isArray(rows) || !rows.length || rows.length > 250) throw Error('Upload between 1 and 250 purchase rows per batch.');
+  var clean = function(value) { return String(value == null ? '' : value).trim(); };
+  var datePattern = /^\d{4}-\d{2}-\d{2}$/;
+  var validDate = function(value) {
+    return datePattern.test(value) && !isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
+  };
+  var catalogMap = retinaBuildCatalogMap_(data.catalogItems);
+  var existingList = state.previousPurchases || [];
+  var seen = new Set(existingList.map(function(row) { return row.id; }));
+  var fresh = [];
+  var now = new Date().toISOString();
+  rows.forEach(function(row,index) {
+    var prefix = 'Row ' + (index + 1) + ': ';
+    var id = clean(row && row.id);
+    if (!/^[a-z0-9-]{8,80}$/i.test(id)) throw Error(prefix + 'invalid upload reference.');
+    if (seen.has(id)) return;
+    seen.add(id);
+    var description = clean(row.description);
+    var supplier = clean(row.supplier);
+    var invoice = clean(row.invoice);
+    if (!description || !supplier || !invoice ||
+        description.length > 250 || supplier.length > 250 || invoice.length > 250) {
+      throw Error(prefix + 'enter billed description, supplier, and invoice number (within 250 characters).');
+    }
+    var invoiceDate = clean(row.invoiceDate);
+    var received = clean(row.received) || invoiceDate;
+    if (!invoiceDate && validDate(received)) invoiceDate = received;
+    if (!validDate(invoiceDate) || !validDate(received)) throw Error(prefix + 'enter a valid invoice or received date (YYYY-MM-DD).');
+    var po = clean(row.po).slice(0,120);
+    var attachment = clean(row.attachment);
+    if (attachment && (!/^https?:\/\//i.test(attachment) || attachment.length > 2048))
+      throw Error(prefix + 'enter a valid HTTP or HTTPS attachment link.');
+    var qty = Number(row.qty);
+    if (!Number.isFinite(qty) || qty <= 0 || qty > 1000000 || Math.abs(qty * 1000 - Math.round(qty * 1000)) > 0.00001)
+      throw Error(prefix + 'enter a positive quantity.');
+    var rawCost = row.cost == null ? '' : String(row.cost).trim();
+    var cost = rawCost === '' ? null : Number(rawCost);
+    if (cost !== null && (!Number.isFinite(cost) || cost < 0 || cost > 100000000 || Math.abs(cost * 100 - Math.round(cost * 100)) > 0.0001))
+      throw Error(prefix + 'enter a valid unit cost.');
+    var rawSku = clean(row.sku).toUpperCase();
+    var linked = null;
+    if (rawSku) {
+      linked = retinaEnsureIngredient_(state, rawSku, catalogMap);
+      if (!linked) throw Error(prefix + 'Retina SKU "' + rawSku + '" was not found.');
+    }
+    var unit = clean(row.unit).slice(0,24) || (linked && linked.unit) || 'piece';
+    var condition = clean(row.condition) || 'New';
+    if (['New','Used','Damaged'].indexOf(condition) === -1) throw Error(prefix + 'select a valid condition (New, Used, or Damaged).');
+    var kind = (data.kind === 'General' || row.kind === 'General') ? 'General' : 'Component';
+    fresh.push({
+      id:id,
+      sku:linked ? linked.id : '',
+      description:description,
+      supplier:supplier,
+      invoice:invoice,
+      po:po,
+      attachment:attachment,
+      invoiceDate:invoiceDate,
+      received:received,
+      qty:qty,
+      unit:unit,
+      cost:cost,
+      room:clean(row.room).slice(0,250),
+      shelf:clean(row.shelf).slice(0,250),
+      condition:condition,
+      lot:clean(row.lot).slice(0,250),
+      purchaseType:clean(row.purchaseType || 'Local').slice(0,40),
+      kind:kind,
+      uploadedBy:String(email || ''),
+      uploadedAt:now
+    });
+  });
+  state.previousPurchases = existingList.concat(fresh);
+  return { imported:fresh.length, total:state.previousPurchases.length };
+}
+
+function retinaLinkPreviousPurchaseSku_(state, data) {
+  var ids = data && data.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 250) throw Error('Select at least one uploaded purchase row to link.');
+  var clean = function(value) { return String(value == null ? '' : value).trim(); };
+  var rawSku = clean(data.sku).toUpperCase();
+  var catalogMap = retinaBuildCatalogMap_(data.catalogItems || (data.catalogItem ? [data.catalogItem] : []));
+  var item = null;
+  if (rawSku) {
+    item = retinaEnsureIngredient_(state, rawSku, catalogMap);
+    if (!item) throw Error('Retina SKU "' + rawSku + '" was not found.');
+  }
+  var target = new Set(ids.map(clean));
+  var updated = 0;
+  (state.previousPurchases || []).forEach(function(row) {
+    if (!target.has(row.id)) return;
+    row.sku = item ? item.id : '';
+    if (item && (!row.unit || row.unit === 'piece')) row.unit = item.unit || row.unit;
+    updated++;
+  });
+  if (!updated) throw Error('No matching uploaded purchase rows were found.');
+  return { updated:updated, sku:item ? item.id : '' };
+}
+
+function retinaDeletePreviousPurchase_(state, data) {
+  var id = String(data && data.id || '').trim();
+  if (!id) throw Error('Select an uploaded purchase row to remove.');
+  var list = state.previousPurchases || [];
+  var target = list.find(function(row) { return row.id === id; });
+  if (!target) return { deleted:null };
+  if (data.generalOnly && target.kind !== 'General') throw Error('Accounts can only remove general purchase records.');
+  state.previousPurchases = list.filter(function(row) { return row.id !== id; });
+  return { deleted:id };
 }
