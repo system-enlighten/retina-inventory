@@ -836,7 +836,7 @@ function mountRegister(root) {
     return d;
   }
 
-  let db = newRegister(false), revision = 0, loaded = false, canWrite = false, canReceive = false, canPurchase = false, canDispatch = false, canBill = false, canSeed = false, saving = false;
+  let db = newRegister(false), revision = 0, loaded = false, canWrite = false, canReceive = false, canRequest = false, canPurchase = false, canDispatch = false, canBill = false, canSeed = false, saving = false;
   let productionLoad = null, catalogueLoad = null, departmentError = "";
 
   async function productionRequest(action, details = {}) {
@@ -878,6 +878,9 @@ function mountRegister(root) {
       canWrite = result.canWrite;
       canReceive = result.canReceive;
       canPurchase = result.canPurchase;
+      canRequest = result.canRequest;
+      requestHistory = result.purchaseHistory || [];
+      requestHistoryNote = result.purchaseHistoryNote || "";
       canDispatch = result.canDispatch;
       canBill = result.canBill;
       canSeed = result.canSeed;
@@ -903,13 +906,13 @@ function mountRegister(root) {
     return productionLoad;
   }
 
-  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Sales Analysis", "Sales POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "Maintenance & After-Sales", "Bills", "Product Onboarding", "Purchase Orders"];
+  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Sales Analysis", "Sales POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "Maintenance & After-Sales", "Bills", "Product Onboarding", "Purchase Orders", "General Purchase Requests"];
   const departments = [
     {id:"manufacturing", name:"Manufacturing Operations", scope:"Workshop, inventory, BOMs and R&D", pages:[0,13,1,2,20,3,5,6,12]},
     {id:"marketing", name:"Marketing", scope:"Campaigns and brand materials", pages:[3]},
     {id:"sales", name:"Sales & Distribution", scope:"Billing, distribution and after-sales service", pages:[11,17,8,19,9,10,18,3,5]},
-    {id:"purchase", name:"Purchase & Supply Chain", scope:"Suppliers, purchasing and receiving", pages:[1,21,14,15,16]},
-    {id:"accounts", name:"Accounts", scope:"Ledger, payments and reporting", pages:[19,9,5]},
+    {id:"purchase", name:"Purchase & Supply Chain", scope:"Suppliers, purchasing and receiving", pages:[1,21,22,14,15,16]},
+    {id:"accounts", name:"Accounts", scope:"Ledger, payments and reporting", pages:[19,9,5,22]},
     {id:"legal", name:"Patent & Legal Team", scope:"Patents, IP and contracts", pages:[]},
     {id:"hr", name:"HR & Team Building", scope:"Recruitment, onboarding and training", pages:[]}
   ];
@@ -1962,6 +1965,71 @@ function mountRegister(root) {
       : empty("No components have been added to the stock register."));
   }
 
+  let requestHistory = [], requestHistoryNote = "", requestDraft = null;
+  const requestCategories = ["Office supplies","Tools","Services","Other general purchase"];
+  const generalRequests = () => db.generalPurchaseRequests || [];
+
+  function matchingPurchaseInvoices(history,query) {
+    const words = value => String(value || "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+    const wanted = [...new Set(words(query))];
+    if (!wanted.length) return [];
+    const phrase = wanted.join(" ");
+    const matches = history.flatMap(row => {
+      const candidate = words([row.name,row.sku].join(" "));
+      const score = wanted.reduce((total,word) => total + (candidate.includes(word) ? 2 :
+        word.length >= 4 && candidate.some(token => token.startsWith(word) || word.startsWith(token) && token.length >= 4) ? 1 : 0),0);
+      if (score < (wanted.length === 1 && wanted[0].length < 4 ? 2 : wanted.length)) return [];
+      const exact = words(row.name).join(" ") === phrase || words(row.sku).join(" ") === phrase;
+      return [{...row,score,exact}];
+    });
+    matches.sort((a,b) => Number(b.exact)-Number(a.exact) || b.score-a.score || String(b.date).localeCompare(String(a.date)));
+    const seen = new Set();
+    return matches.filter(row => {
+      const key = [row.supplier,row.invoice,row.name,row.price].join("|").toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0,12);
+  }
+
+  function purchaseInvoiceMatches(query) {
+    const matches = matchingPurchaseInvoices(requestHistory,query);
+    if (!query.trim()) return empty("Type the item name or SKU to find purchase invoices.");
+    if (!matches.length) return empty("No matching purchase invoices were found.");
+    const exact = matches.find(row => row.exact && row.currency);
+    const price = row => /^[A-Z]{3}$/.test(row.currency || "") ? poMoney(Math.round(row.price*100),row.currency) : String(row.price);
+    const heading = exact ? `<p><strong>Last recorded unit price · ${esc(price(exact))}</strong> · ${esc(exact.invoice)} · ${esc(exact.date)}</p>` :
+      empty("No exact price match. Review similar invoice lines below.");
+    return heading + grid(["Match","Product as billed","Supplier","Invoice date","Invoice","Unit price","Unit"],matches.map(row => {
+      const url = /^https:\/\/[^\s]+$/i.test(row.attachment || "") ? row.attachment : "";
+      return `<tr><td>${row.exact ? "Exact" : "Similar"}</td><td>${esc(row.name)}</td><td>${esc(row.supplier)}</td><td>${esc(row.date)}</td>
+        <td>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(row.invoice)}</a>` : esc(row.invoice)}</td>
+        <td>${esc(price(row))}</td><td>${esc(row.unit || "—")}</td></tr>`;
+    }).join(""));
+  }
+
+  function generalPurchasePage() {
+    const rows = generalRequests().slice().reverse().map(row => `<tr><th scope="row">${esc(row.ref)}</th>
+      <td>${esc(row.name)}</td><td>${esc(row.category)}</td><td>${esc(row.qty + " " + row.unit)}</td>
+      <td>${esc(row.createdBy)}</td><td>${esc(row.status)}</td>
+      <td>${row.orderRef ? esc(row.orderRef) : canPurchase ? btn("Create PO","general-request-po",row.id,"mini") : "—"}
+      ${canRequest && row.status === "PO released" ? btn("Record Supplier Bill","general-request-bill",row.id,"mini") : ""}
+      ${row.bill ? `<small>Bill · ${esc(row.bill.invoice)}</small>` : ""}</td></tr>`).join("");
+    return heading("","General Purchase Requests","Office supplies, tools, and services.",
+      canRequest && !requestDraft ? btn("+ Add Request","general-request-new","","primary") : "") +
+      (requestDraft ? panel("","New Purchase Request",`<div id="general-request-editor"><div class="fields">
+        ${input("name","Item or service name",requestDraft.name || "")}
+        ${options("category","Category",values(requestCategories),requestDraft.category)}
+        ${input("qty","Quantity",requestDraft.qty,"number","min='0.001' step='0.001'")}
+        ${input("unit","Unit",requestDraft.unit)}
+        ${input("notes","Notes",requestDraft.notes || "","text","maxlength='500'")}</div>
+        <section><h3>Previous purchase invoices</h3>${requestHistoryNote ? empty(requestHistoryNote) : ""}
+        <div id="request-invoice-matches">${purchaseInvoiceMatches(requestDraft.name || "")}</div></section>
+        <div class="row">${btn("Send to Purchase","general-request-save","","primary")}${btn("Cancel","general-request-cancel")}</div>
+        <p id="general-request-error" class="error" role="alert"></p></div>`) : "") +
+      (rows ? grid(["Request","Item / Service","Category","Quantity","Requested by","Status","Purchase Order"],rows) : empty("No general purchase requests yet."));
+  }
+
   let purchaseSelection = "", purchaseEditor = null;
   const purchaseOrders = () => db.purchaseOrders || [];
   const poMoney = (cents,currency) => new Intl.NumberFormat("en-IN",{style:"currency",currency}).format(cents/100);
@@ -1988,7 +2056,7 @@ function mountRegister(root) {
       canPurchase ? btn("+ New Purchase Order","purchase-order-new","","primary") : "") +
       (selected ? `<div class="row po-actions">${canPurchase && selected.status === "Draft" ?
         btn("Edit Draft","purchase-order-edit",selected.id) + btn("Release PO","purchase-order-release",selected.id,"primary") : ""}
-        ${canReceive && selected.status === "Released" ? btn("Prepare Receipt","purchase-order-receipt",selected.id) : ""}
+        ${canReceive && !selected.requestId && selected.status === "Released" ? btn("Prepare Receipt","purchase-order-receipt",selected.id) : ""}
         ${btn("Print / Save PDF","purchase-order-print",selected.id)}</div>` + purchaseOrderDocument(selected) : empty("No purchase orders yet.")) +
       (orders.length ? `<nav class="billing-tabs" aria-label="Purchase orders">${orders.map(order =>
         btn(order.ref+" · "+order.supplier,"purchase-order-select",order.id,order.id === selected?.id ? "primary" : "")).join("")}</nav>` : "");
@@ -2017,11 +2085,11 @@ function mountRegister(root) {
       <td>${input("hsn","HSN",line.hsn,"text","maxlength='12' inputmode='numeric'")}</td>
       <td>${input("qty","Quantity",line.qty,"number","min='0.001' step='0.001' required")}</td><td>${esc(line.unit)}</td>
       <td>${input("cost","Unit cost",line.cost,"number","min='0' step='0.01' required")}</td>
-      <td>${btn("Remove","purchase-order-remove",index,"mini")}</td></tr>`).join("");
+      <td>${editor.requestId ? "" : btn("Remove","purchase-order-remove",index,"mini")}</td></tr>`).join("");
     return heading("","Purchase POS","Select items and build a purchase order.",btn("Back to Purchase Orders","purchase-order-close")) +
       `<div id="po-editor"><div class="fields">${fields}</div>
-        <div class="po-pos-layout"><section><label>Search by name or SKU<input type="search" id="po-search" value="${esc(editor.query || "")}"></label>
-        <div id="po-results" class="po-results">${purchasePosResults(editor.query)}</div></section>
+        <div class="po-pos-layout">${editor.requestId ? `<section><h3>Previous purchase invoices</h3>${purchaseInvoiceMatches(editor.lines[0]?.name || "")}</section>` : `<section><label>Search by name or SKU<input type="search" id="po-search" value="${esc(editor.query || "")}"></label>
+        <div id="po-results" class="po-results">${purchasePosResults(editor.query)}</div></section>`}
         <section><h2>Purchase Cart</h2>${rows ? grid(["Retina SKU","Item","Supplier Article","HSN","Qty","Unit","Unit Cost",""],rows) : empty("Select an item to start.")}</section></div>
         <p id="po-error" class="error" role="alert"></p>${btn("Save Draft","purchase-order-save","","primary")}</div>`;
   }
@@ -2839,6 +2907,7 @@ function mountRegister(root) {
     else if(page === 19) screen.insertAdjacentHTML("beforeend", billsPage());
     else if(page === 20) screen.insertAdjacentHTML("beforeend", productIntakePage());
     else if(page === 21) screen.insertAdjacentHTML("beforeend", purchaseOrdersPage());
+    else if(page === 22) screen.insertAdjacentHTML("beforeend", generalPurchasePage());
     else if(page === 6) screen.insertAdjacentHTML("beforeend", settings());
     else if(page === 8 || page === 9) screen.insertAdjacentHTML("beforeend", estimatesPage(page === 9));
     else if(page === 10) screen.insertAdjacentHTML("beforeend", salesAnalysis());
@@ -4059,7 +4128,7 @@ function mountRegister(root) {
       department = next;
       page = department.pages[0] ?? -1;
       directoryOpen = false;
-      if ((!loaded || department.id === "sales") && department.pages.some(i => [0,1,2,3,5,6,7,8,19,20].includes(i))) {
+      if ((!loaded || department.id === "sales") && department.pages.some(i => [0,1,2,3,5,6,7,8,19,20,21,22].includes(i))) {
         loadProduction().catch(error => { if (!directoryOpen) note(error.message); });
       }
       render();
@@ -4767,6 +4836,46 @@ function mountRegister(root) {
       row?.scrollIntoView({block:"nearest"});
       row?.querySelector("input")?.focus({preventScroll:true});
     },
+    "general-request-new": () => {
+      if (!canRequest) return;
+      requestDraft={id:uid(),name:"",category:"Office supplies",qty:1,unit:"piece",notes:""};
+      render();
+      root.querySelector('#general-request-editor [name="name"]')?.focus();
+    },
+    "general-request-cancel": () => { requestDraft=null; render(); },
+    "general-request-save": async (_id,button) => {
+      if (!canRequest || !requestDraft) return;
+      button.disabled=true;
+      try {
+        await productionRequest("generalPurchaseRequest",{estimate:requestDraft});
+        requestDraft=null;
+        await loadProduction();
+      } catch(error) { if ($("general-request-error")) $("general-request-error").textContent=error.message; }
+      finally { if (button.isConnected) button.disabled=false; }
+    },
+    "general-request-bill": id => {
+      const request = find(generalRequests(),id);
+      if (!canRequest || request?.status !== "PO released") return;
+      modal("Record Supplier Bill",`<p>${esc(request.orderRef)} · ${esc(request.name)}</p>` +
+        input("invoice","Supplier invoice number") + input("date","Invoice date",day(),"date") +
+        input("cost","Actual unit price in PO currency","","number","required min='0' step='0.01'") +
+        input("attachment","Supplier invoice link","","url","maxlength='2048'"),async form => {
+          await productionRequest("generalPurchaseBill",{estimate:{id,invoice:required(form,"invoice"),
+            date:required(form,"date"),cents:number(read(form,"cost"),100,0),attachment:read(form,"attachment")}});
+          await loadProduction();
+        },"Save Supplier Bill");
+    },
+    "general-request-po": id => {
+      const request = find(generalRequests(),id);
+      if (!canPurchase || !request || request.orderId) return;
+      const previous = matchingPurchaseInvoices(requestHistory,request.name).find(row => row.exact && /^[A-Z]{3}$/.test(row.currency || "") &&
+        row.unit && row.unit.toLowerCase() === request.unit.toLowerCase());
+      purchaseEditor={id:uid(),requestId:id,supplier:previous?.supplier || "",currency:previous?.currency || db.currency,
+        delivery:"",note:request.notes,query:"",lines:[{sku:"",name:request.name,unit:request.unit,qty:request.qty,cost:previous?.price ?? "",hsn:"",supplierSku:""}]};
+      page=21;
+      render();
+    },
+
     "purchase-order-new": () => {
       if (!canPurchase) return;
       purchaseEditor = {id:uid(),supplier:"",currency:db.currency,delivery:"",note:"",query:"",lines:[]};
@@ -4798,9 +4907,9 @@ function mountRegister(root) {
       if (!canPurchase || !purchaseEditor) return;
       button.disabled = true;
       try {
-        const {id,supplier,currency,delivery,note,lines} = purchaseEditor;
+        const {id,requestId,supplier,currency,delivery,note,lines} = purchaseEditor;
         if (!lines.length) throw Error("Add at least one product or component.");
-        await productionRequest("purchaseOrderSave",{estimate:{id,supplier,currency,delivery,note,
+        await productionRequest("purchaseOrderSave",{estimate:{id,requestId,supplier,currency,delivery,note,
           lines:lines.map(line => ({sku:line.sku,qty:Number(line.qty),cents:number(line.cost,100,0),hsn:line.hsn,supplierSku:line.supplierSku}))}});
         purchaseSelection = id;
         purchaseEditor = null;
@@ -5112,6 +5221,14 @@ function mountRegister(root) {
 
   root.addEventListener("input",captureReceiptCell);
   root.addEventListener("input",capturePurchaseOrder);
+  const captureGeneralRequest = event => {
+    if (!requestDraft || !event.target.closest("#general-request-editor")) return;
+    const {name,value} = event.target;
+    if (["name","category","qty","unit","notes"].includes(name)) requestDraft[name] = value;
+    if (name === "name") $("request-invoice-matches").innerHTML = purchaseInvoiceMatches(value);
+  };
+  root.addEventListener("input",captureGeneralRequest);
+  root.addEventListener("change",captureGeneralRequest);
   root.addEventListener("change",captureReceiptCell);
   root.addEventListener("error", event => {
     if (event.target.matches?.(".playcard-image img")) event.target.hidden = true;

@@ -8,7 +8,7 @@ function productionRegister_(input) {
   var chunkSize = 40000;
   var chunkCount = 30;
   var fieldCount = 3 + chunkCount;
-  var salesMutation = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive','invoicePayment','salesProjectCreate'].indexOf(input.action) !== -1;
+  var salesMutation = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive','invoicePayment','salesProjectCreate'].indexOf(input.action) !== -1;
   var isSave = input.action === 'productionSave' || salesMutation;
   var encoded = '';
   if (isSave && !salesMutation) {
@@ -76,6 +76,8 @@ function productionRegister_(input) {
 
 function retinaEstimateMutation_(state, input) {
   var data = input.estimate || {};
+  if (input.action === 'generalPurchaseBill') return retinaGeneralBill_(state,input);
+  if (input.action === 'generalPurchaseRequest') return retinaGeneralRequest_(state,input);
   if (input.action === 'purchaseOrderSave' || input.action === 'purchaseOrderRelease') return retinaPurchaseOrder_(state,input);
   if (input.action === 'purchasePrepare') return retinaPreparePurchaseRows_(state,data.rows,input.email);
   if (input.action === 'purchaseReceive') {
@@ -430,6 +432,8 @@ function retinaPurchaseOrder_(state, input) {
     if (!existing) throw Error('Purchase order not found.');
     if (existing.status === 'Released') return existing;
     existing.status = 'Released';
+    var request = (state.generalPurchaseRequests || []).find(function(row) { return row.id === existing.requestId; });
+    if (request) request.status = 'PO released';
     existing.releasedAt = new Date().toISOString();
     existing.releasedBy = input.email;
     return existing;
@@ -441,13 +445,18 @@ function retinaPurchaseOrder_(state, input) {
     throw Error('Enter a supplier and a valid currency.');
   if (!Array.isArray(data.lines) || data.lines.length < 1 || data.lines.length > 100)
     throw Error('Add between 1 and 100 products or components.');
+  var requestId = clean(data.requestId || (existing && existing.requestId));
+  var request = requestId && (state.generalPurchaseRequests || []).find(function(row) { return row.id === requestId; });
+  if (requestId && (!request || (request.orderId && request.orderId !== id))) throw Error('This request already has a purchase order or is unavailable.');
+  if (request && data.lines.length !== 1) throw Error('A general request purchase order contains its requested item.');
   var seen = new Set();
   var lines = data.lines.map(function(line) {
     var sku = clean(line.sku).toUpperCase(), qty = Number(line.qty), cents = Number(line.cents);
     var item = state.ingredients.find(function(row) { return clean(row.id).toUpperCase() === sku; });
-    if (!item || seen.has(sku)) throw Error('Each item must have a unique Retina stock SKU.');
+    if (request && !sku) item={id:'',name:request.name,unit:request.unit};
+    if (!item || seen.has(sku)) throw Error('Each stock item must have a unique Retina stock SKU.');
     seen.add(sku);
-    var scale = /^(meter|metre|m|kg)s?$/i.test(item.unit) ? 1000 : 1;
+    var scale = request || /^(meter|metre|m|kg)s?$/i.test(item.unit) ? 1000 : 1;
     if (!Number.isFinite(qty) || qty <= 0 || qty > 1000000 || Math.abs(qty*scale-Math.round(qty*scale)) > 0.00001 ||
         !Number.isSafeInteger(cents) || cents < 0 || cents > 100000000)
       throw Error('Enter a valid quantity and unit cost for ' + sku + '.');
@@ -458,8 +467,50 @@ function retinaPurchaseOrder_(state, input) {
   });
   var seq = state.purchaseOrderSequence || 0;
   var order = existing || {id:id,ref:'PO-'+String(++seq).padStart(5,'0'),status:'Draft',createdAt:new Date().toISOString(),createdBy:input.email};
-  Object.assign(order,{supplier:supplier,currency:currency,delivery:delivery,note:note,lines:lines});
+  Object.assign(order,{supplier:supplier,currency:currency,delivery:delivery,note:note,lines:lines,requestId:requestId});
+  if(request) { request.orderId=id; request.orderRef=order.ref; request.status='PO draft'; }
   if (!existing) { orders.push(order); state.purchaseOrderSequence = seq; }
   state.purchaseOrders = orders;
   return order;
+}
+
+function retinaGeneralRequest_(state,input) {
+  var data = input.estimate || {};
+  var list = state.generalPurchaseRequests || [];
+  var id = String(data.id || '').trim(), name = String(data.name || '').trim();
+  var category = String(data.category || '').trim(), notes = String(data.notes || '').trim();
+  var qty = Number(data.qty), unit = String(data.unit || '').trim();
+  var existing = list.find(function(row) { return row.id === id; });
+  if (existing) return existing;
+  if (!/^[a-z0-9-]{8,80}$/i.test(id) || !name || name.length > 160 ||
+      ['Office supplies','Tools','Services','Other general purchase'].indexOf(category) < 0 ||
+      !Number.isFinite(qty) || qty <= 0 || qty > 1000000 || !unit || unit.length > 24 || notes.length > 500)
+    throw Error('Enter the item name, category, quantity and unit.');
+  var ref = 'PRQ-' + String(list.length+1).padStart(5,'0');
+  var record = {id:id,ref:ref,name:name,category:category,qty:qty,unit:unit,notes:notes,
+    status:'Requested',createdAt:new Date().toISOString(),createdBy:input.email};
+  list.push(record);
+  state.generalPurchaseRequests = list;
+  return record;
+}
+
+function retinaGeneralBill_(state,input) {
+  var data=input.estimate || {};
+  var request=(state.generalPurchaseRequests || []).find(function(row){return row.id===data.id;});
+  var order=request && (state.purchaseOrders || []).find(function(po){return po.id===request.orderId;});
+  if(!order || order.status!=='Released')throw Error('Release the purchase order before recording its supplier bill.');
+  var invoice=String(data.invoice || '').trim(), date=String(data.date || '').trim();
+  var attachment=String(data.attachment || '').trim(), cents=Number(data.cents);
+  if(!invoice || invoice.length>120 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+      new Date(date).toISOString().slice(0,10)!==date || !Number.isSafeInteger(cents) || cents<0 || cents>100000000 ||
+      attachment && (!/^https:\/\/[^\s]+$/i.test(attachment) || attachment.length>2048))
+    throw Error('Enter a valid supplier invoice number, date, and unit price.');
+  if(request.bill) {
+    if(request.bill.invoice===invoice && request.bill.date===date && request.bill.price===cents/100) return request;
+    throw Error('A supplier bill has already been recorded for this request.');
+  }
+  request.bill={name:request.name,invoice:invoice,date:date,supplier:order.supplier,
+    price:cents/100,currency:order.currency,unit:request.unit,attachment:attachment,recordedBy:input.email};
+  request.status='Bill recorded';
+  return request;
 }
