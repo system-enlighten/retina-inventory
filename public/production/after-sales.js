@@ -1,6 +1,8 @@
 window.createRetinaService = function({esc,btn,panel,empty,grid,stats,heading,input,modal,request,render,salesData,dialog}) {
   const stages=['Confirmed sales order','Production','Dispatch','Installation','Testing & commissioning','Handover','Warranty & maintenance'];
   const statuses=['Open','Technical assessment','Site visit / inspection','Under service','Awaiting customer confirmation','Closed'];
+  const requestChannels=['WhatsApp','Email','Phone','In person','Other'];
+  const serviceRoutes=['Issue identified','Site diagnosis','Resolve during visit'];
   const warranties=['Verification pending','Under warranty','Out of warranty'];
   const categories=['Installation guidelines','Wiring diagram','Technical table','Site execution','Commissioning report','Handover','Photograph / video','Other'];
   const tasks={
@@ -8,7 +10,7 @@ window.createRetinaService = function({esc,btn,panel,empty,grid,stats,heading,in
     'Annual maintenance':'Inspect luminaires and controls, review warranty and scenes, and prepare annual report.',
     'Lighting designer staging':'Review artwork, furniture, aiming, intensity and scenes. Record before/after photographs.'
   };
-  let data,revision,pending,error='',tab='Projects',selected='',query='';
+  let data,revision,pending,error='',tab='Service Requests',selected='',query='';
   const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'});
   const time=v=>v?new Date(v).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'}):'—';
   const money=c=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format((c||0)/100);
@@ -82,7 +84,7 @@ window.createRetinaService = function({esc,btn,panel,empty,grid,stats,heading,in
   }
   function detail(p){
     const {quotes,billed}=salesRecords(p);
-    return `<div class="crm-actions row">${btn('Back to projects','service-tab','Projects')}${btn('Edit details','service-project-edit',p.id)}${btn('Update stage','service-stage',p.id)}${btn('+ Service Request','service-new-request',p.id,'primary')}</div>`
+    return `<div class="crm-actions row">${btn('Back to projects','service-tab','Projects')}${btn('Edit details','service-project-edit',p.id)}${btn('Update stage','service-stage',p.id)}${btn('Add Service Request','service-new-request',p.id,'primary')}</div>`
     +panel('',esc(p.name),`<ol class="crm-timeline">${stages.map((s,i)=>`<li ${s===p.stage?'aria-current="step"':i<stages.indexOf(p.stage)?'class="visited"':''}>${esc(s)}</li>`).join('')}</ol><dl class="crm-details">${[['Customer',p.customer],['Address',p.address],['Contact',p.contact],['Phone',p.phone],['Architect',p.architect],['Handover',p.handover],['Notes',p.notes]].filter(([,v])=>v).map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`)
     +panel('','Products supplied',btn('+ Record historical supply','service-supply',p.id)+table(['Code','Product','Qty','Invoice','Date','Warranty expiry','Configuration'],supplyRows(p).map(l=>row([l.code,l.name,l.quantity,l.invoice,l.purchaseDate,l.warrantyExpiry||'Verification pending',l.specification||Object.entries(l.configuration||{}).map(([k,v])=>k+': '+v).join(' · ')])),'No recorded supplies.'))
     +panel('','Sales orders, invoices and dispatch',table(['Estimate','Sales order','Project',''],quotes.map(e=>row([e.ref,e.salesOrder?.ref||'—',e.name,e.payment?'Released':'Estimate'])),'No linked estimates.')+table(['Invoice','Dispatch','Value','Date'],billed.map(i=>row([i.id,i.dispatchRef,money(i.subtotalCents),time(i.issuedAt||i.createdAt)])),'No linked invoices.'))
@@ -93,7 +95,7 @@ window.createRetinaService = function({esc,btn,panel,empty,grid,stats,heading,in
     +panel('','Project activity',history(p));
   }
   function view(){
-    const top=heading('','After-Sales Service','',`<div class="row crm-actions">${btn('+ Project','service-new-project')}${btn('+ Service Request','service-new-request','','primary')}</div>`);
+    const top=heading('','Maintenance & After-Sales Service','',`<div class="row crm-actions">${btn('+ Project','service-new-project')}${btn('+ Service Request','service-new-request','','primary')}</div>`);
     if(!data&&!pending&&!error)load();
     if(!data)return top+panel('','Service register',error?empty(error)+btn('Retry','service-refresh'):empty('Loading service register…'));
     const active=data.contracts.filter(c=>['Active','Renewal due'].includes(amcStatus(c)));
@@ -126,8 +128,8 @@ window.createRetinaService = function({esc,btn,panel,empty,grid,stats,heading,in
   function newRequest(p){
     const supplies=supplyRows(p);
     const options=supplies.map((l,i)=>[String(i),[l.code,l.name,l.invoice].filter(Boolean).join(' · ')]);
-    modal('New Service Request · '+p.name,formGrid(select('productSelection','Product supplied',options,'',true)+text('manualProduct','Other product code')+text('quantity','Affected quantity',1,'number','min="1" step="1" required')+text('invoice','Invoice reference')+text('serial','Serial number')+select('priority','Priority',['Normal','Urgent','Emergency'],'Normal')+select('warranty','Warranty',warranties,'Verification pending')+text('assignee','Assigned engineer')+text('due','Due date','','date'))+notes('description','Complaint description')+text('evidence','Photograph / video URL','','url')+notes('notes','Additional notes'),
-      async f=>{const v=Object.fromEntries(f);v.product=v.manualProduct||(v.productSelection!==''?supplies[Number(v.productSelection)]?.code:'');if(!v.product)throw Error('Select a supplied product or enter its code.');await save({...v,type:'request',projectId:p.id});tab='Service Requests';render();});
+    modal('New Service Request · '+p.name,formGrid(select('channel','Request received via',requestChannels,'Phone')+text('sourceReference','Message / call reference')+select('route','How to handle',serviceRoutes,'Site diagnosis')+select('productSelection','Product supplied',options,'',true)+text('manualProduct','Other product code')+text('quantity','Affected quantity',1,'number','min="1" step="1" required')+text('invoice','Invoice reference')+text('serial','Serial number')+select('priority','Priority',['Normal','Urgent','Emergency'],'Normal')+select('warranty','Warranty',warranties,'Verification pending')+text('assignee','Assigned engineer')+text('due','Due date','','date'))+notes('description','Complaint description')+text('evidence','Photograph / video URL','','url')+notes('notes','Additional notes'),
+      async f=>{const v=Object.fromEntries(f);v.product=v.manualProduct||(v.productSelection!==''?supplies[Number(v.productSelection)]?.code:'');if(!v.product&&v.route==='Issue identified')throw Error('Select a supplied product or enter its code if known.');await save({...v,type:'request',projectId:p.id});tab='Service Requests';render();});
     const form=dialog().querySelector('form');
     form.elements.productSelection.addEventListener('change',()=>{
       const value=form.elements.productSelection.value;
@@ -143,6 +145,61 @@ window.createRetinaService = function({esc,btn,panel,empty,grid,stats,heading,in
   function editAmc(p,c={}){
     modal(c.id?'Annual Maintenance Contract':'New Annual Maintenance Contract',formGrid(text('start','Contract start',c.start||today(),'date','required')+text('fee','Annual fee (₹)',c.feeCents===undefined?'':c.feeCents/100,'number','min="0" step="0.01" required')+text('paid','Amount received (₹)',(c.paidCents||0)/100,'number','min="0" step="0.01"')+select('status','Contract status',['Offered','Active','Cancelled'],c.status||'Offered')+text('invoice','Estimate / invoice reference',c.invoice))+notes('coverage','Included services / parts',c.coverage||'Half-yearly preventive maintenance, yearly comprehensive maintenance and annual lighting designer staging.')+notes('exclusions','Exclusions / additional charges',c.exclusions)+notes('notes','Contract notes',c.notes)+(c.id?history(c):''),f=>change('amc',{id:c.id,projectId:p.id},f));
   }
+  function requestWorkflow(r) {
+    const report = r.diagnosis;
+    const visit = r.siteVisit;
+    const completion = r.completion;
+    const approved = r.warranty === 'Under warranty' || r.approval;
+    const detail = (title,value) => value ? `<p><strong>${esc(title)}</strong> · ${esc(value)}</p>` : '';
+    return detail('Received via',[r.channel,r.sourceReference].filter(Boolean).join(' · ')) +
+      detail('Service route',r.route) +
+      (visit ? detail('Site visit',[visit.date,visit.engineer].filter(Boolean).join(' · ')) +
+        detail('Items carried',visit.parts) + detail('Stock checkout reference',visit.stockReference) : '') +
+      (report ? detail('Survey / diagnosis',report.findings) + detail('Faulty products / components',report.faults) +
+        detail('Replacement required',report.replacements) + `<p>${link(report.url,'Open survey report')}</p>` : '') +
+      (r.quote ? detail('Service estimate',[r.quote.reference,money(r.quote.cents)].join(' · ')) : '') +
+      (r.approval ? detail('Approved estimate',[r.approval.reference,money(r.approval.cents),r.approval.approvedBy].join(' · ')) +
+        `<p>${link(r.approval.url,'Open approval evidence')}</p>` : '') +
+      (completion ? detail('Work completed',completion.work) + detail('Customer sign-off',[completion.customer,completion.date].join(' · ')) +
+        `<p>${link(completion.signedForm,'Open signed completion form')}</p>` : '') +
+      `<div class="row crm-actions">
+      ${open(r) ? btn(visit ? 'Update Site Visit' : 'Schedule Site Visit','service-site-visit',r.id) +
+        btn(report ? 'Update Diagnosis' : 'Record Diagnosis / Survey','service-diagnosis',r.id) +
+        (r.warranty === 'Out of warranty' && report ?
+          btn(r.quote ? 'Edit Service Estimate' : 'Prepare Service Estimate','service-quote',r.id) +
+          (r.quote ? btn('Print Service Estimate','service-print-quote',r.id) : '') +
+          btn('Record Estimate Approval','service-approval',r.id) : '') +
+        (report && approved ? btn('Complete & Record Sign-off','service-complete',r.id,'primary') : '') : ''}
+      ${report ? btn('Print Completion Form','service-print-completion',r.id) : ''}</div>`;
+  }
+
+  function printCompletion(r,quoteOnly = false) {
+    const p = project(r.projectId);
+    const page = document.createElement('iframe');
+    page.style.cssText='position:fixed;width:1px;height:1px;opacity:0;border:0';
+    page.onload=()=>{
+      page.contentWindow.addEventListener('afterprint',()=>page.remove(),{once:true});
+      page.contentWindow.print();
+    };
+    page.srcdoc=`<!doctype html><title>Retina · Service Completion</title><style>
+      body{font:15px Arial;color:#20323e;margin:40px}header{border-bottom:2px solid #20323e}p{white-space:pre-wrap}
+      .signature{margin-top:60px;display:flex;justify-content:space-between}
+      </style><header><strong>RETINA</strong><h1>Service Completion Form</h1></header>
+      <p><b>Request</b> ${esc(r.ref)} · ${esc(p?.name || '')}</p><p><b>Customer</b> ${esc(p?.customer || '')}</p>
+      <p><b>Site</b> ${esc(p?.address || '')}</p><p><b>Reported issue</b> ${esc(r.description)}</p>
+      <p><b>Diagnosis</b> ${esc(r.diagnosis?.findings || '')}</p><p><b>Replacement items</b> ${esc(r.diagnosis?.replacements || '')}</p>
+      <p><b>Work completed</b> ${esc(r.completion?.work || r.resolution || '___________________________________')}</p>
+      <p><b>Completion date</b> ${esc(r.completion?.date || '__________________')}</p>
+      <div class="signature"><span>Engineer signature ___________________</span><span>Customer signature ___________________</span></div>`;
+    if(quoteOnly && r.quote) page.srcdoc=`<!doctype html><title>Retina · Service Estimate</title>
+      <style>body{font:15px Arial;color:#20323e;margin:36px}header{border-bottom:2px solid #20323e}p{white-space:pre-wrap}</style>
+      <header><strong>RETINA</strong><h1>Service Estimate</h1></header>
+      <p><b>Reference</b> ${esc(r.quote.reference)} · ${esc(p?.name || '')}</p>
+      <p><b>Customer</b> ${esc(p?.customer || '')}</p><p><b>Site</b> ${esc(p?.address || '')}</p>
+      <p><b>Scope and replacement items</b> ${esc(r.quote.scope)}</p>
+      <p><b>Proposed amount</b> ${esc(money(r.quote.cents))}</p><p>Customer approval __________________</p>`;
+    document.body.append(page);
+  }
   const actions={
     'service-refresh':load,
     'service-tab':t=>{tab=t;selected='';render();},
@@ -154,7 +211,68 @@ window.createRetinaService = function({esc,btn,panel,empty,grid,stats,heading,in
     'service-supply':id=>modal('Record Historical Supply',formGrid(text('code','Product code','','text','required')+text('name','Product name')+text('quantity','Quantity',1,'number','min="1" step="1" required')+text('invoice','Invoice reference')+text('serial','Serial / batch number')+text('supplier','Supplier')+text('purchaseDate','Purchase date','','date')+text('warrantyExpiry','Warranty expiry','','date'))+notes('specification','Product specifications'),f=>change('supply',{projectId:id},f)),
     'service-document':id=>modal('Link Project Document',select('category','Category',categories)+text('title','Document name','','text','required')+text('url','HTTPS document URL','','url','required'),f=>change('document',{projectId:id},f)),
     'service-new-request':id=>chooseProject('Choose service project',newRequest,id),
-    'service-request-edit':id=>{const r=data.requests.find(r=>r.id===id);modal(r.ref+' · '+projectName(r.projectId),`<p>${esc(r.description)}</p><p>Received ${time(r.createdAt)} · ${esc(r.product||'')} · Qty ${esc(r.quantity||1)} · ${esc(r.invoice||'')}</p><p>${link(r.evidence,'Complaint evidence')}</p>`+formGrid(select('status','Status',statuses,r.status)+select('warranty','Warranty',warranties,r.warranty)+text('assignee','Assigned engineer',r.assignee)+text('jobReference','Repair / replacement job reference',r.jobReference)+text('estimateReference','Service estimate reference',r.estimateReference)+text('component','Faulty component',r.component)+text('supplier','Supplier',r.supplier)+text('cost','Recorded cost (₹)',(r.costCents||0)/100,'number','min="0" step="0.01"')+select('rating','Customer rating',['1','2','3','4','5'],r.rating,true))+notes('resolution','Resolution / customer confirmation',r.resolution)+history(r),f=>change('requestUpdate',{id},f));},
+    'service-request-edit':id=>{
+      const r=data.requests.find(r=>r.id===id);
+      if(!r)return;
+      modal(r.ref+' · '+projectName(r.projectId),`<p>${esc(r.description)}</p>
+        <p>Received ${time(r.createdAt)} · ${esc(r.product||'')} · Qty ${esc(r.quantity||1)} · ${esc(r.invoice||'')}</p>
+        <p>${link(r.evidence,'Complaint evidence')}</p>`+requestWorkflow(r)+
+        (open(r) ? formGrid(select('status','Status',statuses.filter(s=>!['Closed','Awaiting customer confirmation'].includes(s) || s===r.status),r.status)+
+          select('warranty','Warranty',warranties,r.warranty)+text('assignee','Assigned engineer',r.assignee)+
+          text('jobReference','Repair / replacement job reference',r.jobReference)+text('estimateReference','Service estimate reference',r.estimateReference)+
+          text('component','Faulty component',r.component)+text('supplier','Supplier',r.supplier)+
+          text('cost','Recorded cost (₹)',(r.costCents||0)/100,'number','min="0" step="0.01"')+
+          select('rating','Customer rating',['1','2','3','4','5'],r.rating,true))+notes('resolution','Resolution notes',r.resolution) : '')+history(r),
+        open(r) ? f=>change('requestUpdate',{id},f) : undefined);
+    },
+    'service-site-visit':id=>{
+      const r=data.requests.find(r=>r.id===id),v=r?.siteVisit||{};
+      if(!r||!open(r))return;
+      modal('Site Visit · '+r.ref,formGrid(
+        text('date','Visit date',v.date||today(),'date','required')+
+        text('engineer','Assigned engineer',v.engineer||r.assignee,'text','required')+
+        text('stockReference','Stock checkout or challan reference',v.stockReference))+
+        notes('parts','Items carried to site · SKU and quantity',v.parts)+notes('notes','Visit instructions',v.notes),
+        async f=>{await change('requestVisit',{id},f);return ()=>actions['service-request-edit'](id);});
+    },
+    'service-diagnosis':id=>{
+      const r=data.requests.find(r=>r.id===id), d=r?.diagnosis||{};
+      if(!r||!open(r))return;
+      modal('Diagnosis / Survey · '+r.ref,formGrid(select('warranty','Warranty',warranties,r.warranty)+
+        text('url','Survey report / photos URL',d.url,'url'))+notes('findings','Findings',d.findings)+
+        notes('faults','Faulty products or components',d.faults)+notes('replacements','Replacements · SKU and quantity',d.replacements),
+        async f=>{await change('requestDiagnosis',{id},f);return ()=>actions['service-request-edit'](id);});
+    },
+    'service-quote':id=>{
+      const r=data.requests.find(r=>r.id===id), q=r?.quote||{};
+      if(!r||!open(r))return;
+      modal('Prepare Service Estimate · '+r.ref,notes('scope','Work and replacement scope',q.scope||r.diagnosis?.replacements)+
+        text('amount','Proposed amount (₹)',q.cents==null?'':q.cents/100,'number','required min="0.01" step="0.01"'),
+        async f=>{await change('requestQuote',{id},f);return ()=>actions['service-request-edit'](id);});
+    },
+    'service-print-quote':id=>{const r=data.requests.find(r=>r.id===id);if(r?.quote)printCompletion(r,true);},
+    'service-approval':id=>{
+      const r=data.requests.find(r=>r.id===id), a=r?.approval||{};
+      if(!r||!open(r))return;
+      modal('Estimate Approval · '+r.ref,formGrid(
+        text('reference','Estimate reference',a.reference||r.estimateReference,'text','required')+
+        text('amount','Approved amount (₹)',a.cents==null?(r.quote ? r.quote.cents/100 : ''):a.cents/100,'number','required min="0.01" step="0.01"')+
+        text('approvedBy','Customer approving the work',a.approvedBy,'text','required')+
+        select('channel','Approval received via',requestChannels,a.channel||'WhatsApp')+
+        text('url','Approval evidence URL',a.url,'url')),
+        async f=>{await change('requestApproval',{id},f);return ()=>actions['service-request-edit'](id);});
+    },
+    'service-complete':id=>{
+      const r=data.requests.find(r=>r.id===id);
+      if(!r||!open(r))return;
+      modal('Signed Completion · '+r.ref,formGrid(
+        text('date','Completion date',today(),'date','required')+
+        text('customer','Customer signatory','','text','required')+
+        text('signedForm','Signed completion form URL','','url','required'))+
+        notes('work','Work completed and items replaced',r.resolution),
+        async f=>{await change('requestCompletion',{id},f);return ()=>actions['service-request-edit'](id);},'Save & Close Request');
+    },
+    'service-print-completion':id=>{const r=data.requests.find(r=>r.id===id);if(r)printCompletion(r);},
     'service-visit-edit':id=>{const v=data.visits.find(v=>v.id===id);modal(v.kind+' · '+projectName(v.projectId),`<p>Due ${esc(v.due)}</p><p>${esc(tasks[v.kind])}</p>`+select('status','Status',['Scheduled','Completed'],v.status)+text('assignee','Engineer / lighting designer',v.assignee)+notes('notes','Findings / work completed',v.notes)+text('report','Report / photo link',v.report,'url')+history(v),f=>change('visit',{id},f));},
     'service-amc':id=>chooseProject('Choose AMC project',p=>editAmc(p),id),
     'service-amc-edit':id=>{const c=data.contracts.find(c=>c.id===id);editAmc(project(c.projectId),c);}

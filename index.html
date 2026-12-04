@@ -560,6 +560,17 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
     .estimate-matches button:hover,.estimate-matches button:focus-visible {background:#e8eded}
     .actual-stock-thumbnail {width:42px;height:38px;object-fit:contain}
     .intake-image {max-width:220px;max-height:160px;object-fit:contain}.intake-description{white-space:pre-line}
+    .receipt-controls{margin-bottom:8px}
+    #purchase-receipts :is(input,select){min-width:0;width:100%;margin:0;padding:5px 6px;height:32px;font:inherit}
+    #purchase-receipts input[type=checkbox]{width:18px;height:18px}
+    #purchase-receipts td:has(input),#purchase-receipts td:has(select){padding:4px}
+    .po-actions{margin-bottom:12px}.po-document{background:#fff;border:1px solid #a5afb3;padding:20px}
+    .po-document header{border-bottom:2px solid #20323e}.po-total{text-align:right}
+    .po-pos-layout{display:grid;grid-template-columns:minmax(220px,1fr) minmax(0,2fr);gap:16px}
+    .po-results{display:grid;gap:6px;max-height:460px;overflow:auto}
+    .po-result{display:flex;align-items:center;gap:8px;border:1px solid #a5afb3;padding:8px}
+    .po-result img{width:42px;height:38px;object-fit:contain}.po-result div{flex:1}.po-result small{display:block}
+    @media(max-width:800px){.po-pos-layout{grid-template-columns:1fr}}
 </style>
 <link rel="stylesheet" href="/production/product-guide.css?v=original-fonts">
 <script defer src="/production/product-guide.js?v=original-fonts"></script>
@@ -825,7 +836,7 @@ function mountRegister(root) {
     return d;
   }
 
-  let db = newRegister(false), revision = 0, loaded = false, canWrite = false, canDispatch = false, canBill = false, canSeed = false, saving = false;
+  let db = newRegister(false), revision = 0, loaded = false, canWrite = false, canReceive = false, canPurchase = false, canDispatch = false, canBill = false, canSeed = false, saving = false;
   let productionLoad = null, catalogueLoad = null, departmentError = "";
 
   async function productionRequest(action, details = {}) {
@@ -846,7 +857,7 @@ function mountRegister(root) {
   function loadLegacyCatalogue() {
     return catalogueLoad ??= productionRequest("catalog").then(legacy => {
       legacyProducts = mergeLegacyCatalogue(legacy);
-      if (loaded && !directoryOpen && [0, 1, 2, 11].includes(page)) render();
+      if (loaded && !directoryOpen && [0, 1, 2, 11, 14].includes(page)) render();
     }).catch(() => {
       // The bundled catalogue remains available if the live catalogue is offline.
     }).finally(() => { catalogueLoad = null; });
@@ -865,6 +876,8 @@ function mountRegister(root) {
       housingBomMaster = result.housingBomMaster || {};
       housingSupplierAliases = result.housingSupplierAliases || null;
       canWrite = result.canWrite;
+      canReceive = result.canReceive;
+      canPurchase = result.canPurchase;
       canDispatch = result.canDispatch;
       canBill = result.canBill;
       canSeed = result.canSeed;
@@ -890,12 +903,12 @@ function mountRegister(root) {
     return productionLoad;
   }
 
-  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Sales Analysis", "Sales POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "After-Sales Service", "Bills", "Product Onboarding"];
+  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Sales Analysis", "Sales POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "Maintenance & After-Sales", "Bills", "Product Onboarding", "Purchase Orders"];
   const departments = [
     {id:"manufacturing", name:"Manufacturing Operations", scope:"Workshop, inventory, BOMs and R&D", pages:[0,13,1,2,20,3,5,6,12]},
     {id:"marketing", name:"Marketing", scope:"Campaigns and brand materials", pages:[3]},
     {id:"sales", name:"Sales & Distribution", scope:"Billing, distribution and after-sales service", pages:[11,17,8,19,9,10,18,3,5]},
-    {id:"purchase", name:"Purchase & Supply Chain", scope:"Suppliers, purchasing and receiving", pages:[1,14,15,16]},
+    {id:"purchase", name:"Purchase & Supply Chain", scope:"Suppliers, purchasing and receiving", pages:[1,21,14,15,16]},
     {id:"accounts", name:"Accounts", scope:"Ledger, payments and reporting", pages:[19,9,5]},
     {id:"legal", name:"Patent & Legal Team", scope:"Patents, IP and contracts", pages:[]},
     {id:"hr", name:"HR & Team Building", scope:"Recruitment, onboarding and training", pages:[]}
@@ -1949,6 +1962,170 @@ function mountRegister(root) {
       : empty("No components have been added to the stock register."));
   }
 
+  let purchaseSelection = "", purchaseEditor = null;
+  const purchaseOrders = () => db.purchaseOrders || [];
+  const poMoney = (cents,currency) => new Intl.NumberFormat("en-IN",{style:"currency",currency}).format(cents/100);
+  const poTotal = lines => sum(lines.map(line => Math.round(line.qty*line.cents)));
+
+  function purchaseOrderDocument(order) {
+    const date = order.createdAt ? order.createdAt.slice(0,10) : day();
+    const rows = order.lines.map((line,i) => `<tr><td>${i+1}</td><th scope="row">${esc(line.sku)}</th><td>${esc(line.name)}</td>
+      <td>${esc(line.supplierSku || "")}</td><td>${esc(line.hsn || "")}</td><td>${line.qty}</td><td>${esc(line.unit)}</td>
+      <td>${esc(poMoney(line.cents,order.currency))}</td><td>${esc(poMoney(Math.round(line.qty*line.cents),order.currency))}</td></tr>`).join("");
+    return `<article class="po-document"><header class="row between"><div><strong>RETINA</strong><p>Architectural Lighting Company</p></div>
+      <div><h2>Purchase Order</h2><p>${esc(order.ref)} · ${esc(date)} · ${esc(order.status)}</p></div></header>
+      <p><strong>Supplier</strong> · ${esc(order.supplier)}</p>${order.delivery ? `<p><strong>Deliver to</strong> · ${esc(order.delivery)}</p>` : ""}
+      ${grid(["S#","Retina SKU","Product / Component","Supplier Article","HSN","Qty","UoM","Unit Cost","Line Amount"],rows)}
+      <p class="po-total"><strong>Subtotal before tax · ${esc(poMoney(poTotal(order.lines),order.currency))}</strong></p>
+      ${order.note ? `<p class="intake-description">${esc(order.note)}</p>` : ""}</article>`;
+  }
+
+  function purchaseOrdersPage() {
+    if (purchaseEditor) return purchasePosPage();
+    const orders = purchaseOrders();
+    const selected = find(orders,purchaseSelection) || orders.at(-1);
+    return heading("","Purchase Orders","Draft and released orders for products and components.",
+      canPurchase ? btn("+ New Purchase Order","purchase-order-new","","primary") : "") +
+      (selected ? `<div class="row po-actions">${canPurchase && selected.status === "Draft" ?
+        btn("Edit Draft","purchase-order-edit",selected.id) + btn("Release PO","purchase-order-release",selected.id,"primary") : ""}
+        ${canReceive && selected.status === "Released" ? btn("Prepare Receipt","purchase-order-receipt",selected.id) : ""}
+        ${btn("Print / Save PDF","purchase-order-print",selected.id)}</div>` + purchaseOrderDocument(selected) : empty("No purchase orders yet.")) +
+      (orders.length ? `<nav class="billing-tabs" aria-label="Purchase orders">${orders.map(order =>
+        btn(order.ref+" · "+order.supplier,"purchase-order-select",order.id,order.id === selected?.id ? "primary" : "")).join("")}</nav>` : "");
+  }
+
+  function purchasePosResults(query = "") {
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return db.ingredients.filter(item => terms.every(term =>
+      [item.id,item.name,item.group,item.variant,item.spec].filter(Boolean).join(" ").toLowerCase().includes(term))).slice(0,36).map(item => {
+      const image = item.image || housingCardCatalogue({id:item.id,code:item.id})?.image;
+      return `<article class="po-result">${image ? `<img loading="lazy" src="${esc(image)}" alt="">` : ""}
+        <div><b>${esc(item.name)}</b><small>${esc(item.id)} · ${esc(item.unit)}${item.stockKind === "assembled" ? " · Assembled" : ""}</small></div>
+        ${btn("+ Add","purchase-order-add",item.id,"mini")}</article>`;
+    }).join("") || empty("No registered items match.");
+  }
+
+  function purchasePosPage() {
+    const editor = purchaseEditor;
+    const fields = input("supplier","Supplier",editor.supplier) +
+      input("currency","Currency",editor.currency,"text","required maxlength='3'") +
+      input("delivery","Delivery address",editor.delivery,"text","maxlength='250'") +
+      input("note","Terms or notes",editor.note,"text","maxlength='500'");
+    const rows = editor.lines.map((line,index) => `<tr data-po-line="${index}">
+      <th scope="row">${esc(line.sku)}</th><td>${esc(line.name)}</td>
+      <td>${input("supplierSku","Supplier article",line.supplierSku,"text","maxlength='120'")}</td>
+      <td>${input("hsn","HSN",line.hsn,"text","maxlength='12' inputmode='numeric'")}</td>
+      <td>${input("qty","Quantity",line.qty,"number","min='0.001' step='0.001' required")}</td><td>${esc(line.unit)}</td>
+      <td>${input("cost","Unit cost",line.cost,"number","min='0' step='0.01' required")}</td>
+      <td>${btn("Remove","purchase-order-remove",index,"mini")}</td></tr>`).join("");
+    return heading("","Purchase POS","Select items and build a purchase order.",btn("Back to Purchase Orders","purchase-order-close")) +
+      `<div id="po-editor"><div class="fields">${fields}</div>
+        <div class="po-pos-layout"><section><label>Search by name or SKU<input type="search" id="po-search" value="${esc(editor.query || "")}"></label>
+        <div id="po-results" class="po-results">${purchasePosResults(editor.query)}</div></section>
+        <section><h2>Purchase Cart</h2>${rows ? grid(["Retina SKU","Item","Supplier Article","HSN","Qty","Unit","Unit Cost",""],rows) : empty("Select an item to start.")}</section></div>
+        <p id="po-error" class="error" role="alert"></p>${btn("Save Draft","purchase-order-save","","primary")}</div>`;
+  }
+
+  function capturePurchaseOrder(event) {
+    if (!purchaseEditor || !event.target.closest("#po-editor")) return;
+    const field = event.target;
+    if (field.id === "po-search") {
+      purchaseEditor.query = field.value;
+      $("po-results").innerHTML = purchasePosResults(field.value);
+      return;
+    }
+    const row = field.closest("[data-po-line]");
+    if (row && field.name) purchaseEditor.lines[Number(row.dataset.poLine)][field.name] = field.value;
+    else if (["supplier","currency","delivery","note"].includes(field.name)) purchaseEditor[field.name] = field.value;
+  }
+
+  const receiptDrafts = new Map();
+  let savingReceipts = false;
+  const receiptColumns = [
+    ["sku","Retina SKU",145],["product","Product Name",170],["photo","Thumbnail",100],
+    ["description","Description as Billed",235],["supplier","Supplier",175],
+    ["invoice","Invoice No.",125],["po","Purchase Order No.",145],["attachment","Bill / Attachment Link",190],["verified","PO Checked",98],["invoiceDate","Invoice Date",135],
+    ["received","Received Date",135],["qty","Qty In",95],["unit","UoM",82],
+    ["cost","Unit Cost",105],["room","Rack No.",115],["shelf","Crate / Carton No.",155],
+    ["condition","Condition",112],["lot","Batch Reference",140],["action","",90]
+  ];
+
+  function purchaseReceiptGrid() {
+    const draftRows = [...receiptDrafts.values()].map(draft => {
+      const exact = db.ingredients.find(row => row.id.toUpperCase() === draft.sku.trim().toUpperCase());
+      const image = exact?.image || (exact && housingCardCatalogue({id:exact.id,code:exact.id})?.image);
+      return `<tr data-receipt-row="${esc(draft.id)}">${receiptColumns.map(([key,label]) => {
+        if (key === "product") return `<td data-receipt-name>${esc(exact?.name || "—")}</td>`;
+        if (key === "photo") return `<td data-receipt-photo>${image ? `<img src="${esc(image)}" alt="">` : "—"}</td>`;
+        if (key === "unit") return `<td data-receipt-unit>${esc(exact?.unit || "—")}</td>`;
+        if (key === "verified") return `<td><input type="checkbox" aria-label="Material checked against purchase order"
+          data-receipt-field="verified" ${draft.verified ? "checked" : ""}></td>`;
+        if (key === "action") return `<td>${btn("Remove","remove-receipt-row",draft.id,"mini")}</td>`;
+        if (key === "condition") return `<td><select aria-label="Condition" data-receipt-field="condition">
+          ${["New","Used","Damaged"].map(value => `<option ${draft.condition === value ? "selected" : ""}>${value}</option>`).join("")}
+          </select></td>`;
+        const type = ["invoiceDate","received"].includes(key) ? "date" : ["qty","cost"].includes(key) ? "number" : "text";
+        const attrs = key === "sku" ? 'list="receipt-sku-list" autocomplete="off"' :
+          type === "number" ? 'min="0" step="0.001"' : 'maxlength="250"';
+        return `<td><input type="${type}" aria-label="${esc(label)}" data-receipt-field="${key}" value="${esc(draft[key] || "")}" ${attrs}></td>`;
+      }).join("")}</tr>`;
+    }).join("");
+    const posted = db.batches.filter(b => b.purchaseReceipt).slice(-20).reverse().map(batch => {
+      const item = find(db.ingredients,batch.ingredient);
+      const purchase = batch.purchaseReceipt;
+      return `<tr>${[batch.ingredient,item?.name,"",purchase.description,batch.supplier,purchase.invoice,purchase.po,purchase.attachment,"Yes",purchase.invoiceDate,
+        batch.received,batch.receivedQty,item?.unit,batch.unitCost == null ? "—" : priced(batch.unitCost),batch.room,batch.shelf,
+        batch.condition,batch.lot,"Saved"].map((value,index) => index === 2 && item?.image
+          ? `<td><img src="${esc(item.image)}" alt=""></td>` : `<td>${esc(value ?? "")}</td>`).join("")}</tr>`;
+    }).join("");
+    const skuList = `<datalist id="receipt-sku-list">${db.ingredients.map(item =>
+      `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join("")}</datalist>`;
+    const controls = canReceive ? `<div class="row receipt-controls">
+      ${btn("+ Add Row","receive")}
+      ${receiptDrafts.size ? btn("Send for Check-in","save-receipt-rows","","primary") : ""}
+    </div>` : "";
+    const pendingRows = (db.pendingPurchaseReceipts || []).map(row => {
+      const item = find(db.ingredients,row.sku);
+      const location = (field,label) => canDispatch ? `<input data-checkin-location="${field}" aria-label="${label}"
+        value="${esc(row[field] || "")}" maxlength="250">` : esc(row[field] || "—");
+      return `<tr data-checkin-id="${esc(row.id)}"><th scope="row">${esc(row.po)}</th><td>${esc(row.invoice)}</td>
+        <td>${esc(row.sku)} · ${esc(item?.name || row.description || "")}</td><td>${esc(row.qty)} ${esc(item?.unit || "")}</td>
+        <td>${esc(row.checkedBy || "")}</td><td>${location("room","Rack No.")}</td><td>${location("shelf","Crate / Carton No.")}</td>
+        <td>${canDispatch ? btn("Check In","checkin-purchase-row",row.id,"mini primary") : "Awaiting Warehouse"}</td></tr>`;
+    }).join("");
+    const pending = pendingRows ? panel("","Awaiting Warehouse Check-in",
+      housingDatabaseGrid("Awaiting Warehouse Check-in",[140,135,240,105,180,130,150,160],
+        ["Purchase Order","Invoice","Retina SKU / Product","Qty","Checked by","Rack No.","Crate / Carton No.",""].map(label =>
+          `<th scope="col">${esc(label)}</th>`).join(""),pendingRows)) : "";
+    return `<section id="purchase-receipts">${pending}${panel("","Purchase Receipts",
+      controls + skuList + `<p id="receipt-error" class="error" role="alert"></p>` +
+      (draftRows || posted ? housingDatabaseGrid("Purchase Receipts",receiptColumns.map(col => col[2]),
+        receiptColumns.map(col => `<th scope="col">${esc(col[1])}</th>`).join(""),draftRows+posted)
+        : empty("Add a row to enter a purchase receipt.")))}</section>`;
+  }
+
+  function captureReceiptCell(event) {
+    const input = event.target.closest("[data-receipt-field]");
+    const row = input?.closest("[data-receipt-row]");
+    if (!row) return;
+    const draft = receiptDrafts.get(row.dataset.receiptRow);
+    if (!draft) return;
+    draft[input.dataset.receiptField] = input.type === "checkbox" ? input.checked : input.value;
+    if (input.dataset.receiptField !== "sku") return;
+    const item = db.ingredients.find(entry => entry.id.toUpperCase() === input.value.trim().toUpperCase());
+    row.querySelector("[data-receipt-name]").textContent = item?.name || "—";
+    row.querySelector("[data-receipt-unit]").textContent = item?.unit || "—";
+    const target = row.querySelector("[data-receipt-photo]");
+    const url = item?.image || (item && housingCardCatalogue({id:item.id,code:item.id})?.image);
+    target.textContent = url ? "" : "—";
+    if (url) {
+      const image = document.createElement("img");
+      image.src = url;
+      image.alt = "";
+      target.append(image);
+    }
+  }
+
   function inventory() {
     const active = db.batches.filter(b => b.left > 0);
     const usable = new Map();
@@ -2004,8 +2181,9 @@ function mountRegister(root) {
 
     const movements = [...db.activity].reverse().map(a => `<tr><td>${esc(a.date)}</td><td>${esc(a.name)}</td><td>${a.qty > 0 ? "+" : ""}${a.qty} ${esc(a.unit)}</td><td>${esc(a.reason)}</td><td>${esc(a.location)}</td></tr>`).join("");
 
-    return heading("02 / Stockroom & Storage map", "Component inventory", "Track raw housings, LEDs, drivers, lenses, and hardware locations across named racks.", canWrite ? btn("Cart (" + stockCart.size + ")", "stock-cart", "", "primary") + " " + btn("+ Receive Purchase", "receive") : "") +
+    return heading("02 / Stockroom & Storage map", "Component inventory", "Track raw housings, LEDs, drivers, lenses, and hardware locations across named racks.", (canWrite ? btn("Cart (" + stockCart.size + ")", "stock-cart", "", "primary") : "") + (canReceive ? btn("+ Receive Purchase", "receive") : "")) +
       stats([["Luminaires buildable", capacities.filter(c => c.portions > 0).length], ["Low-stock alerts", low], ["Total Batches", active.length], ["Components listed", db.ingredients.length]]) +
+      purchaseReceiptGrid() +
       actualStockPanel() +
       panel("02A", "Products", productCards([...ingredients.filter(item => item.group !== "Assembled"), ...legacyCards(ingredients, true), ...assembled])) +
       stockOrdersPanel() +
@@ -2063,6 +2241,14 @@ function mountRegister(root) {
     return normalizeFittingCode(value) === code || String(value ?? "").split("|").some(part => normalizeFittingCode(part) === code);
   }
 
+  function housingDatabaseGrid(title,widths,header,body) {
+    return `<div class="housing-database-scroll" tabindex="0" role="region" aria-label="${esc(title)}">
+      <table class="housing-database-grid" style="width:${sum(widths)}px">
+        <colgroup>${widths.map(width => `<col style="width:${width}px">`).join("")}</colgroup>
+        <thead><tr>${header}</tr></thead><tbody>${body}</tbody>
+      </table></div>`;
+  }
+
   function housingDatabaseTable(code = "") {
     if (!housingDatabase) return empty("Housing Database is unavailable. Reload the production register.");
     const {headers,rows} = housingDatabase;
@@ -2080,7 +2266,6 @@ function mountRegister(root) {
       ![2,16,17,22].includes(index) &&
       !(linear ? [13,14,15] : [19,20,21]).includes(index));
     const widths = visibleColumns.map(index => sourceWidths[index]);
-    const columns = widths.map(width => `<col style="width:${width}px">`).join("");
     const header = visibleColumns.map(index => `<th scope="col">${esc(headers[index])}</th>`).join("") + '<th scope="col">Actions</th>';
     const body = shown.map(row => `<tr data-housing-row="${esc(row[0])}">${visibleColumns.map(column => {
       const tag = column === 0 ? "th" : "td";
@@ -2094,10 +2279,7 @@ function mountRegister(root) {
             data-id="${esc(row[column])}">${esc(row[column])}</button>` : esc(row[column])}</${tag}>`;
     }).join("")}<td class="housing-row-actions">${btn("Configure","housing-configure",row[0],"mini")}</td></tr>`).join("");
     const title = code ? "Matching lights for " + code : bomView === "linear" ? "Linear Database" : bomView === "application" ? "Application-Specific" : "Housing Database";
-    return `<div class="housing-database-scroll" tabindex="0" role="region" aria-label="${esc(title)}">
-      <table class="housing-database-grid" style="width:${sum(widths)+150}px">
-        <colgroup>${columns}<col style="width:150px"></colgroup><thead><tr>${header}</tr></thead><tbody>${body}</tbody>
-      </table></div>`;
+    return housingDatabaseGrid(title,[...widths,150],header,body);
   }
 
   let supplierMaster = null;
@@ -2120,9 +2302,21 @@ function mountRegister(root) {
   function supplierAliasesPage() {
     if (!housingSupplierAliases) return heading("", "Supplier Aliases", "") + empty("Supplier aliases are unavailable. Reload the production register.");
     const {headers,rows} = housingSupplierAliases;
+    const [nameHeader,...aliasHeaders] = headers;
+    const headingCells = ["Housing S#","Thumbnail",nameHeader,...aliasHeaders]
+      .map(label => `<th scope="col">${esc(label)}</th>`).join("");
+    const legacyHousing = new Map(legacyProducts.filter(item => item.group === "Housing").map(item => [item.id,item]));
+    const body = rows.map(([serial,name,...aliases]) => {
+      const id = "Housing-" + String(serial).trim();
+      const housing = legacyHousing.get(id);
+      const thumbnail = localThumbnails[id] || housing?.image;
+      const productName = name || housing?.name || "—";
+      return `<tr><th scope="row">${esc(serial)}</th><td>${thumbnail ?
+        `<img loading="lazy" decoding="async" src="${esc(thumbnail)}" alt="${esc(productName)}" referrerpolicy="no-referrer">` : "—"}</td>
+        <td>${esc(productName)}</td>${aliases.map(value => `<td>${esc(value)}</td>`).join("")}</tr>`;
+    }).join("");
     return heading("", "Supplier Aliases", "Manufacturer model numbers by housing serial number.") +
-      grid(["Housing S#", ...headers.map(esc)],rows.map(row =>
-        `<tr><th scope="row">${esc(row[0])}</th>${row.slice(1).map(value => `<td>${esc(value)}</td>`).join("")}</tr>`).join(""));
+      housingDatabaseGrid("Supplier Aliases",[76,120,177,...aliasHeaders.map(() => 145)],headingCells,body);
   }
 
   function bomMasterGrid(serial, sections, multiLevel = false) {
@@ -2644,6 +2838,7 @@ function mountRegister(root) {
     else if(page === 5) screen.insertAdjacentHTML("beforeend", sales());
     else if(page === 19) screen.insertAdjacentHTML("beforeend", billsPage());
     else if(page === 20) screen.insertAdjacentHTML("beforeend", productIntakePage());
+    else if(page === 21) screen.insertAdjacentHTML("beforeend", purchaseOrdersPage());
     else if(page === 6) screen.insertAdjacentHTML("beforeend", settings());
     else if(page === 8 || page === 9) screen.insertAdjacentHTML("beforeend", estimatesPage(page === 9));
     else if(page === 10) screen.insertAdjacentHTML("beforeend", salesAnalysis());
@@ -3020,15 +3215,19 @@ function mountRegister(root) {
     const lines = quoteLines.map((item,index) => `<div class="row between line">
       <span><strong>${esc(item.name)}</strong><small class="line-category">${esc(item.sku)}${item.circuit ? " · " + esc(item.circuit) : ""}</small>
       ${item.count} × ${money(item.cents / 100)}</span>${btn("Remove","quote-remove",String(index),"mini")}</div>`).join("");
-    const cards = legacyProducts.filter(item => item.group === "Housing").map(item => ({...item,
-      action:project ? btn(housingRecord(item) ? "Configure" : "Add product","quote-product",item.id,"primary") : ""}));
+    const approved = (db.billingProducts || db.menu).filter(item => item.code).map(item => ({
+      ...item,group:division(item.group || "Housing"),spec:[item.variant,item.configuration?.variant,item.configuration?.led,item.configuration?.driver]
+        .filter(Boolean).join(" · "),action:project ? btn("Add product","quote-approved-product",item.id,"primary") : ""
+    }));
+    const cards = [...approved,...legacyProducts.filter(item => item.group === "Housing").map(item => ({...item,
+      action:project ? btn(housingRecord(item) ? "Configure" : "Add product","quote-product",item.id,"primary") : ""}))];
     const check = (project ? `<p><strong>${esc(project.name)}</strong>${project.address ? `<br>${esc(project.address)}` : ""}</p>` : "") +
       (lines || empty(project ? "Choose products from the catalogue." : "Select a project to start an estimate.")) +
       (project && lines ? `<div class="row between total line"><strong>Total</strong><strong>${money(estimateTotal(quoteLines) / 100)}</strong></div>` +
         btn("Generate & view estimate","quote-save","","primary") : "");
     return heading("","Sales POS","Select a project, then configure and price the products.",btn("+ Add Project","sales-project-new","","primary")) +
       `<div class="split sales-pos-layout"><div>${panel("","Projects",projectCards ? `<div class="tiles">${projectCards}</div>` : empty("No projects yet."),"plan")}
-      ${panel("","Select Products",productCards(cards,{components:false}))}</div>
+      ${panel("","Select Products",productCards(cards))}</div>
       <aside class="sales-pos-check">${panel("","Current Estimate",check)}</aside></div>`;
   }
 
@@ -3685,6 +3884,11 @@ function mountRegister(root) {
       if (savingQuote) return;
       quoteDrafts.get(quoteProject)?.lines.splice(Number(index),1);
       render();
+    },
+    "quote-approved-product": id => {
+      if (!find(quoteProjects(),quoteProject)) throw Error("Select a project first.");
+      const item = find(db.billingProducts || db.menu,id);
+      if (item) addQuoteProduct(item);
     },
     "quote-product": id => {
       if (!find(quoteProjects(),quoteProject)) throw Error("Select a project first.");
@@ -4550,32 +4754,133 @@ function mountRegister(root) {
 
     // Receive Component Purchase into a Rack
     receive: id => {
-      const i = find(db.ingredients, id) || db.ingredients[0];
-      if (!i) throw Error("Add a component before receiving stock.");
-      modal("Receive Purchase into Stockroom",
-        options("ingredient", "Component to Receive", ingredientOptions(), i.id) +
-        `<div class="fields">${amount("amount", "Quantity Received")}${input("supplier", "Supplier / Manufacturer", "Approved Vendor")}${input("received", "Received Date", day(), "date")}${input("lot", "Batch / PO Reference", "LOT-" + day().replace(/-/g, ""))}${options("condition","Condition",values(["New","Used","Damaged"]),"New")}</div>` +
-        input("unitCost","Purchase cost per unit (optional)","","number","min=0 step=0.01") + where(),
-        f => update(d => {
-          const ingredient = required(f, "ingredient");
-          const receivedQty = number(read(f, "amount"), 1);
-          const batch = {
-            id: uid(),
-            ingredient,
-            received: required(f, "received"),
-            expiry: day(365),
-            receivedQty,
-            left: receivedQty,
-            supplier: read(f, "supplier"),
-            lot: read(f, "lot"),
-            condition:required(f,"condition"),
-            unitCost:read(f,"unitCost") === "" ? null : number(read(f,"unitCost"),100,0)/100,
-            room: required(f, "room"),
-            shelf: required(f, "shelf")
-          };
-          d.batches.push(batch);
-          movement(d, batch, receivedQty, "Purchase received into " + batch.shelf);
-        }), "Receive into Stock");
+      if (!canReceive || savingReceipts) return;
+      if (!db.ingredients.length) throw Error("Add a component in Database before receiving stock.");
+      const key = uid();
+      const previous = [...receiptDrafts.values()].at(-1);
+      receiptDrafts.set(key,{id:key,sku:find(db.ingredients,id)?.id || "",received:day(),condition:"New",
+        supplier:previous?.supplier || "",invoice:previous?.invoice || "",invoiceDate:previous?.invoiceDate || "",
+        room:previous?.room || "",shelf:previous?.shelf || ""});
+      page = 1;
+      render();
+      const row = root.querySelector('[data-receipt-row="' + key + '"]');
+      row?.scrollIntoView({block:"nearest"});
+      row?.querySelector("input")?.focus({preventScroll:true});
+    },
+    "purchase-order-new": () => {
+      if (!canPurchase) return;
+      purchaseEditor = {id:uid(),supplier:"",currency:db.currency,delivery:"",note:"",query:"",lines:[]};
+      page = 21;
+      render();
+      $("po-search")?.focus();
+    },
+    "purchase-order-select": id => { purchaseSelection = id; render(); },
+    "purchase-order-close": () => { purchaseEditor = null; render(); },
+    "purchase-order-edit": id => {
+      const order = find(purchaseOrders(),id);
+      if (!canPurchase || order?.status !== "Draft") return;
+      purchaseEditor = {...order,query:"",lines:order.lines.map(line => ({...line,cost:line.cents/100}))};
+      render();
+    },
+    "purchase-order-add": sku => {
+      const item = find(db.ingredients,sku);
+      if (!purchaseEditor || !item) return;
+      const line = purchaseEditor.lines.find(row => row.sku === sku);
+      if (line) line.qty = (Number(line.qty) || 0) + 1;
+      else purchaseEditor.lines.push({sku:item.id,name:item.name,unit:item.unit,qty:1,cost:"",hsn:item.hsn || "",supplierSku:""});
+      render();
+    },
+    "purchase-order-remove": index => {
+      if (purchaseEditor) purchaseEditor.lines.splice(Number(index),1);
+      render();
+    },
+    "purchase-order-save": async (_id,button) => {
+      if (!canPurchase || !purchaseEditor) return;
+      button.disabled = true;
+      try {
+        const {id,supplier,currency,delivery,note,lines} = purchaseEditor;
+        if (!lines.length) throw Error("Add at least one product or component.");
+        await productionRequest("purchaseOrderSave",{estimate:{id,supplier,currency,delivery,note,
+          lines:lines.map(line => ({sku:line.sku,qty:Number(line.qty),cents:number(line.cost,100,0),hsn:line.hsn,supplierSku:line.supplierSku}))}});
+        purchaseSelection = id;
+        purchaseEditor = null;
+        await loadProduction();
+      } catch(error) { if ($("po-error")) $("po-error").textContent = error.message; else note(error.message); }
+      finally { if (button.isConnected) button.disabled = false; }
+    },
+    "purchase-order-release": id => {
+      const order = find(purchaseOrders(),id);
+      if (!canPurchase || order?.status !== "Draft") return;
+      modal("Release Purchase Order",`<p>${esc(order.ref)} · ${esc(order.supplier)}</p>`,async () => {
+        await productionRequest("purchaseOrderRelease",{estimate:{id}});
+        await loadProduction();
+      },"Release PO");
+    },
+    "purchase-order-receipt": id => {
+      const order = find(purchaseOrders(),id);
+      if (!canReceive || order?.status !== "Released") return;
+      const present = new Set([...receiptDrafts.values()].filter(row => row.po === order.ref).map(row => row.sku));
+      for (const line of order.lines) {
+        if (present.has(line.sku)) continue;
+        const posted = sum(db.batches.filter(batch => batch.purchaseReceipt?.po === order.ref && batch.ingredient === line.sku)
+          .map(batch => batch.receivedQty));
+        const pending = sum((db.pendingPurchaseReceipts || []).filter(row => row.po === order.ref && row.sku === line.sku)
+          .map(row => Number(row.qty)));
+        if (posted + pending >= line.qty - 0.000001) continue;
+        const id = uid();
+        receiptDrafts.set(id,{id,po:order.ref,supplier:order.supplier,description:line.name,sku:line.sku,qty:"",
+          received:day(),condition:"New",cost:order.currency === db.currency ? String(line.cents / 100) : ""});
+      }
+      page = 1;
+      render();
+      $("purchase-receipts")?.scrollIntoView({block:"start"});
+    },
+    "purchase-order-print": id => {
+      const order = find(purchaseOrders(),id);
+      if (!order) return;
+      const frame = document.createElement("iframe");
+      frame.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;border:0;pointer-events:none";
+      frame.onload = () => { frame.contentWindow.addEventListener("afterprint",() => frame.remove(),{once:true});frame.contentWindow.print(); };
+      frame.srcdoc = '<!doctype html><title>Retina Purchase Order</title><style>body{font:14px Arial;color:#20323e;margin:28px}.between{display:flex;justify-content:space-between}.po-document header{border-bottom:2px solid #20323e}table{border-collapse:collapse;width:100%}th,td{border:1px solid #a8b7ba;padding:7px;text-align:left}thead{background:#dbe6e7}.po-total{text-align:right}</style>' + purchaseOrderDocument(order);
+      document.body.append(frame);
+    },
+
+    "checkin-purchase-row": async (id,button) => {
+      if (!canDispatch) return;
+      const row = button.closest("[data-checkin-id]");
+      const room = row?.querySelector('[data-checkin-location="room"]')?.value.trim();
+      const shelf = row?.querySelector('[data-checkin-location="shelf"]')?.value.trim();
+      if (!room || !shelf) throw Error("Enter rack and crate before stock check-in.");
+      button.disabled = true;
+      try {
+        await productionRequest("purchaseReceive",{estimate:{id,room,shelf}});
+        await loadProduction();
+        note("Warehouse check-in saved. Actual Stock is updated.");
+      } finally { if (button.isConnected) button.disabled = false; }
+    },
+    "remove-receipt-row": id => {
+      if (savingReceipts) return;
+      receiptDrafts.delete(id);
+      render();
+    },
+    "save-receipt-rows": async () => {
+      if (!canReceive || savingReceipts || !receiptDrafts.size) return;
+      savingReceipts = true;
+      const submit = root.querySelector('[data-action="save-receipt-rows"]');
+      if (submit) submit.disabled = true;
+      try {
+        await productionRequest("purchasePrepare",{estimate:{rows:[...receiptDrafts.values()]}});
+        receiptDrafts.clear();
+        await loadProduction();
+        note("Purchase rows sent to Warehouse for check-in.");
+      } catch (error) {
+        const target = $("receipt-error");
+        if (target) target.textContent = error.message;
+        else note(error.message);
+      } finally {
+        savingReceipts = false;
+        if (submit?.isConnected) submit.disabled = false;
+      }
     },
 
     // Move Batch to Another Shelf
@@ -4805,6 +5110,9 @@ function mountRegister(root) {
     }
   });
 
+  root.addEventListener("input",captureReceiptCell);
+  root.addEventListener("input",capturePurchaseOrder);
+  root.addEventListener("change",captureReceiptCell);
   root.addEventListener("error", event => {
     if (event.target.matches?.(".playcard-image img")) event.target.hidden = true;
   }, {capture:true, signal:controller.signal});

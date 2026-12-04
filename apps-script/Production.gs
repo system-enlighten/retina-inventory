@@ -8,7 +8,7 @@ function productionRegister_(input) {
   var chunkSize = 40000;
   var chunkCount = 30;
   var fieldCount = 3 + chunkCount;
-  var salesMutation = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails','invoicePayment','salesProjectCreate'].indexOf(input.action) !== -1;
+  var salesMutation = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive','invoicePayment','salesProjectCreate'].indexOf(input.action) !== -1;
   var isSave = input.action === 'productionSave' || salesMutation;
   var encoded = '';
   if (isSave && !salesMutation) {
@@ -76,6 +76,19 @@ function productionRegister_(input) {
 
 function retinaEstimateMutation_(state, input) {
   var data = input.estimate || {};
+  if (input.action === 'purchaseOrderSave' || input.action === 'purchaseOrderRelease') return retinaPurchaseOrder_(state,input);
+  if (input.action === 'purchasePrepare') return retinaPreparePurchaseRows_(state,data.rows,input.email);
+  if (input.action === 'purchaseReceive') {
+    var pending = state.pendingPurchaseReceipts || [];
+    var receipt = pending.find(function(row) { return row.id === data.id; });
+    if (!receipt) {
+      if (state.batches.some(function(batch) { return batch.id === data.id && batch.purchaseReceipt; })) return {received:0};
+      throw Error('This purchase is not awaiting check-in.');
+    }
+    var posted = retinaReceivePurchaseRows_(state,[Object.assign({},receipt,{room:data.room,shelf:data.shelf})]);
+    state.pendingPurchaseReceipts = pending.filter(function(row) { return row.id !== data.id; });
+    return posted;
+  }
   if (input.action === 'salesProjectCreate') {
     var name = typeof data.name === 'string' ? data.name.trim() : '';
     var address = typeof data.address === 'string' ? data.address.trim() : '';
@@ -313,4 +326,140 @@ function nextRetinaEstimateSequence_(state) {
     var match = /^EST-(\d+)$/i.exec(row.ref || '');
     return match ? Math.max(highest, Number(match[1])) : highest;
   },state.estimateSequence || 0) + 1;
+}
+
+function retinaReceivePurchaseRows_(state, rows) {
+  if (!Array.isArray(rows) || !rows.length || rows.length > 100) throw Error('Save between 1 and 100 receipt rows.');
+  var clean = function(value) { return String(value == null ? '' : value).trim(); };
+  var datePattern = /^\d{4}-\d{2}-\d{2}$/;
+  var validDate = function(date) {
+    return datePattern.test(date) && !isNaN(Date.parse(date)) && new Date(date).toISOString().slice(0,10) === date;
+  };
+  var prepared = [];
+  var ids = new Set();
+  rows.forEach(function(row,index) {
+    var prefix = 'Row ' + (index + 1) + ': ';
+    var id = clean(row && row.id);
+    if (!/^[a-z0-9-]{8,80}$/i.test(id) || ids.has(id)) throw Error(prefix + 'invalid receipt reference.');
+    ids.add(id);
+    var previous = state.batches.find(function(batch) { return batch.id === id && batch.purchaseReceipt; });
+    if (previous) return;
+    var sku = clean(row.sku).toUpperCase();
+    var item = state.ingredients.find(function(entry) { return String(entry.id).toUpperCase() === sku; });
+    if (!item) throw Error(prefix + 'select a Retina SKU from Database.');
+    var received = clean(row.received), invoiceDate = clean(row.invoiceDate);
+    var room = clean(row.room), shelf = clean(row.shelf), invoice = clean(row.invoice);
+    var supplier = clean(row.supplier), lot = clean(row.lot), description = clean(row.description);
+    var qty = Number(row.qty), condition = clean(row.condition);
+    var rawCost = clean(row.cost), cost = rawCost === '' ? null : Number(rawCost);
+    if (!validDate(received) || (invoiceDate && !validDate(invoiceDate))) throw Error(prefix + 'enter a valid date.');
+    if (!room || !shelf || [room,shelf,invoice,supplier,lot,description].some(function(v) { return v.length > 250; }))
+      throw Error(prefix + 'enter rack and crate, and keep text within 250 characters.');
+    var scale = /^(meter|metre|m|kg)s?$/i.test(item.unit) ? 1000 : 1;
+    if (!Number.isFinite(qty) || qty <= 0 || qty > 1000000 || Math.abs(qty*scale-Math.round(qty*scale)) > 0.00001)
+      throw Error(prefix + 'quantity does not match the stock unit.');
+    if (cost !== null && (!Number.isFinite(cost) || cost < 0 || cost > 100000000 ||
+        Math.abs(cost*100-Math.round(cost*100)) > 0.00001)) throw Error(prefix + 'enter a valid unit cost.');
+    if (['New','Used','Damaged'].indexOf(condition) === -1) throw Error(prefix + 'select a condition.');
+    var expiry = new Date(Date.parse(received) + (Number(item.life) || 365) * 86400000).toISOString().slice(0,10);
+    var batch = {id:id,ingredient:item.id,received:received,expiry:expiry,receivedQty:qty,left:qty,supplier:supplier,
+      lot:lot,condition:condition,unitCost:cost,room:room,shelf:shelf,purchaseReceipt:{invoice:invoice,invoiceDate:invoiceDate,description:description,po:clean(row.po),attachment:clean(row.attachment),checkedBy:clean(row.checkedBy)}};
+    prepared.push({batch:batch,movement:{date:received,name:item.name+' ('+item.id+')',unit:item.unit,qty:qty,
+      reason:'Purchase received' + (invoice ? ' · ' + invoice : ''),location:room+' · '+shelf}});
+  });
+  prepared.forEach(function(entry) { state.batches.push(entry.batch); state.activity.push(entry.movement); });
+  return {received:prepared.length};
+}
+
+
+function retinaPreparePurchaseRows_(state, rows, email) {
+    if (!Array.isArray(rows) || !rows.length || rows.length > 100) throw Error('Send between 1 and 100 purchase rows.');
+    var pending = state.pendingPurchaseReceipts || [];
+    var processed = new Set(pending.map(function(row) { return row.id; }));
+    state.batches.forEach(function(batch) { processed.add(batch.id); });
+    var fresh = rows.filter(function(row) { return !processed.has(row && row.id); }).map(function(row,index) {
+      var po = String(row && row.po || '').trim(), invoice = String(row && row.invoice || '').trim();
+      var link = String(row && row.attachment || '').trim();
+      if (!po || !invoice || !String(row.supplier || '').trim() || !String(row.description || '').trim() || row.verified !== true)
+        throw Error('Row ' + (index+1) + ': enter supplier, invoice, billed description and PO, then tick PO Checked.');
+      if (po.length > 120 || (link && (!/^https?:\/\//i.test(link) || link.length > 2048)))
+        throw Error('Enter a valid purchase order reference and attachment link.');
+      return {id:row.id,sku:String(row.sku || '').trim(),received:row.received,invoiceDate:row.invoiceDate,
+        invoice:invoice,po:po,attachment:link,description:row.description,supplier:row.supplier,
+        qty:row.qty,cost:row.cost,condition:row.condition,lot:row.lot,
+        room:row.room || '',shelf:row.shelf || '',checkedBy:String(email || ''),checkedAt:new Date().toISOString()};
+    });
+    if (!fresh.length) return {queued:0};
+    var validationState = {ingredients:state.ingredients,batches:[],activity:[]};
+    retinaReceivePurchaseRows_(validationState,fresh.map(function(row) {
+      return Object.assign({},row,{room:row.room || 'Pending',shelf:row.shelf || 'Pending'});
+    }));
+    var submitted = new Map();
+    fresh.forEach(function(row) {
+      var po = (state.purchaseOrders || []).find(function(order) { return order.ref.toUpperCase() === row.po.toUpperCase(); });
+      if (!po) return;
+      if (po.status !== 'Released') throw Error('Release ' + po.ref + ' before sending its purchase for check-in.');
+      if (po.supplier.trim().toUpperCase() !== String(row.supplier).trim().toUpperCase()) throw Error('Supplier does not match ' + po.ref + '.');
+      var sku = row.sku.toUpperCase();
+      var line = po.lines.find(function(item) { return item.sku.toUpperCase() === sku; });
+      if (!line) throw Error('SKU ' + sku + ' is not on ' + po.ref + '.');
+      var already = state.batches.reduce(function(total,batch) {
+        return total + (String(batch.purchaseReceipt && batch.purchaseReceipt.po || '').toUpperCase() === po.ref && batch.ingredient.toUpperCase() === sku ? batch.receivedQty : 0);
+      },0);
+      var booked = pending.reduce(function(total,p) {
+        return total + (p.po.toUpperCase() === po.ref && p.sku.toUpperCase() === sku ? Number(p.qty) : 0);
+      },0);
+      var key = po.ref + '|' + sku;
+      var requested = (submitted.get(key) || 0) + Number(row.qty);
+      if (already + booked + requested > line.qty + 0.000001) throw Error('Receipt exceeds the outstanding PO quantity for ' + sku + '.');
+      submitted.set(key,requested);
+      row.po = po.ref;
+    });
+    state.pendingPurchaseReceipts = pending.concat(fresh);
+    return {queued:fresh.length};
+  }
+
+function retinaPurchaseOrder_(state, input) {
+  var data = input.estimate || {};
+  var orders = state.purchaseOrders || [];
+  var clean = function(value) { return String(value == null ? '' : value).trim(); };
+  var id = clean(data.id);
+  if (!/^[a-z0-9-]{8,80}$/i.test(id)) throw Error('Invalid purchase order reference.');
+  var existing = orders.find(function(order) { return order.id === id; });
+  if (input.action === 'purchaseOrderRelease') {
+    if (!existing) throw Error('Purchase order not found.');
+    if (existing.status === 'Released') return existing;
+    existing.status = 'Released';
+    existing.releasedAt = new Date().toISOString();
+    existing.releasedBy = input.email;
+    return existing;
+  }
+  if (existing && existing.status === 'Released') throw Error('A released purchase order cannot be edited.');
+  var supplier = clean(data.supplier), currency = clean(data.currency).toUpperCase();
+  var delivery = clean(data.delivery), note = clean(data.note);
+  if (!supplier || supplier.length > 160 || !/^[A-Z]{3}$/.test(currency) || delivery.length > 250 || note.length > 500)
+    throw Error('Enter a supplier and a valid currency.');
+  if (!Array.isArray(data.lines) || data.lines.length < 1 || data.lines.length > 100)
+    throw Error('Add between 1 and 100 products or components.');
+  var seen = new Set();
+  var lines = data.lines.map(function(line) {
+    var sku = clean(line.sku).toUpperCase(), qty = Number(line.qty), cents = Number(line.cents);
+    var item = state.ingredients.find(function(row) { return clean(row.id).toUpperCase() === sku; });
+    if (!item || seen.has(sku)) throw Error('Each item must have a unique Retina stock SKU.');
+    seen.add(sku);
+    var scale = /^(meter|metre|m|kg)s?$/i.test(item.unit) ? 1000 : 1;
+    if (!Number.isFinite(qty) || qty <= 0 || qty > 1000000 || Math.abs(qty*scale-Math.round(qty*scale)) > 0.00001 ||
+        !Number.isSafeInteger(cents) || cents < 0 || cents > 100000000)
+      throw Error('Enter a valid quantity and unit cost for ' + sku + '.');
+    var hsn = clean(line.hsn || item.hsn), supplierSku = clean(line.supplierSku);
+    if ((hsn && !/^\d{1,12}$/.test(hsn)) || supplierSku.length > 120)
+      throw Error('Check the HSN and supplier article for ' + sku + '.');
+    return {sku:item.id,name:item.name,unit:item.unit,qty:qty,cents:cents,hsn:hsn,supplierSku:supplierSku};
+  });
+  var seq = state.purchaseOrderSequence || 0;
+  var order = existing || {id:id,ref:'PO-'+String(++seq).padStart(5,'0'),status:'Draft',createdAt:new Date().toISOString(),createdBy:input.email};
+  Object.assign(order,{supplier:supplier,currency:currency,delivery:delivery,note:note,lines:lines});
+  if (!existing) { orders.push(order); state.purchaseOrderSequence = seq; }
+  state.purchaseOrders = orders;
+  return order;
 }

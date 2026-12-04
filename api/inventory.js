@@ -32,11 +32,11 @@ function setCookie(res,value,maxAge) {
 const housingAdapterBrackets = Object.fromEntries(housingDatabase.rows.map(row => [row[0],row[18]]));
 const housingHeatSinks = Object.fromEntries(housingDatabase.rows.map(row => [row[0],row[14]]));
 const housingConfiguration = {...housingData,adapterBrackets:housingAdapterBrackets,heatSinks:housingHeatSinks,ledBracketSource};
-const housingPurchaseFields = new Map(housingDatabase.rows.map(row => [row[0], [row[16], row[22]]]));
+const housingPurchaseFields = new Map(housingDatabase.rows.map(row => [String(row[0]).trim(), [row[4], row[16], row[22]]]));
 const purchaseHousingAliases = {
-  headers: [housingDatabase.headers[16], housingDatabase.headers[22], ...housingSupplierAliases.headers],
+  headers: [housingDatabase.headers[4], housingDatabase.headers[16], housingDatabase.headers[22], ...housingSupplierAliases.headers],
   rows: housingSupplierAliases.rows.map(([serial,...aliases]) =>
-    [serial, ...(housingPurchaseFields.get(serial) || ["",""]), ...aliases])
+    [serial, ...(housingPurchaseFields.get(String(serial).trim()) || ["","",""]), ...aliases])
 };
 const CATALOG_TABS = ['Housing','LED','Driver'];
 const DEPARTMENT_NAMES = {
@@ -167,7 +167,7 @@ export default async function handler(req,res) {
       const result=await upstream.json();
       return res.status(result.ok ? 200 : result.conflict ? 409 : 400).json(result);
     }
-    const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails','invoicePayment','salesProjectCreate'].includes(action);
+    const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive','invoicePayment','salesProjectCreate'].includes(action);
     if(action==='productionLoad' || action==='productionSave' || estimateWrite) {
       const manufacturing=canSee('manufacturing');
       const purchasing=canSee('purchase');
@@ -176,10 +176,15 @@ export default async function handler(req,res) {
       const catalogueOnly=action==='productionLoad' && canSee('marketing');
       const canDispatch=access.admin || access.warehouse || (manufacturing && ['store','warehouse'].includes(access.role));
       const canWrite=canDispatch;
+      const canPurchase=access.admin || (purchasing && ['purchase','store'].includes(access.role));
+      const canReceive=canWrite || (purchasing && ['purchase','store'].includes(access.role));
       if(!manufacturing && !purchasing && !billing && !catalogueOnly) return res.status(403).json({error:'This department has no production register access.'});
       if(action==='readyDispatch' && !canDispatch) return res.status(403).json({error:'Warehouse access is required to confirm dispatch.'});
       if(action==='saveDispatchDetails' && !billing && !canDispatch) return res.status(403).json({error:'Sales, Accounts or Warehouse access is required.'});
-      if(estimateWrite && !['readyDispatch','saveDispatchDetails'].includes(action) &&
+      if(['purchaseOrderSave','purchaseOrderRelease'].includes(action) && !canPurchase) return res.status(403).json({error:'Purchase department access is required.'});
+      if(action==='purchasePrepare' && !canReceive) return res.status(403).json({error:'Purchase or Warehouse receiving access is required.'});
+      if(action==='purchaseReceive' && !canDispatch) return res.status(403).json({error:'Warehouse access is required for stock check-in.'});
+      if(estimateWrite && !['readyDispatch','saveDispatchDetails','purchasePrepare','purchaseReceive','purchaseOrderSave','purchaseOrderRelease'].includes(action) &&
          !sales && !(billing && ['invoiceEdit','invoiceIssue','invoicePayment'].includes(action)))
         return res.status(403).json({error:'Sales access is required.'});
       if(action==='productionSave' && !canWrite) return res.status(403).json({error:'Only Admin or Manufacturing Store users can update production.'});
@@ -204,8 +209,8 @@ export default async function handler(req,res) {
       }
       if(result.state && !manufacturing) {
         const d=result.state;
-        const stockView=purchasing ? {ingredients:d.ingredients,batches:d.batches,activity:d.activity,productionPurchaseRequests:d.productionPurchaseRequests || [],stockOrders:(d.stockOrders || []).map(order=>({...order,lines:order.lines.filter(line=>line.route==="Purchase")})).filter(order=>order.lines.length)} : {};
-        const salesView=billing ? {salesProjects:(d.tables||[]).filter(row=>row.recordType==='project'||['Commercial','Residential','Hospitality','Other project'].includes(row.kind)).map(({id,name,address})=>({id,name,address})),billingProducts:(d.menu||[]).map(({id,code,name,price,configuration,variant,unit,specs,group,hsn})=>({id,code,name,price,configuration,variant,unit,specs,group,hsn})),sales:d.sales,readyDispatches:d.readyDispatches || [],estimates:d.estimates||[],invoices:d.invoices||[]} : {};
+        const stockView=purchasing ? {purchaseOrders:d.purchaseOrders || [],pendingPurchaseReceipts:d.pendingPurchaseReceipts || [],ingredients:d.ingredients,batches:d.batches,activity:d.activity,productionPurchaseRequests:d.productionPurchaseRequests || [],stockOrders:(d.stockOrders || []).map(order=>({...order,lines:order.lines.filter(line=>line.route==="Purchase")})).filter(order=>order.lines.length)} : {};
+        const salesView=billing ? {salesProjects:(d.tables||[]).filter(row=>row.recordType==='project'||['Commercial','Residential','Hospitality','Other project'].includes(row.kind)).map(({id,name,address})=>({id,name,address})),billingProducts:(d.menu||[]).map(({id,code,name,price,configuration,variant,unit,specs,group,hsn,image})=>({id,code,name,price,configuration,variant,unit,specs,group,hsn,image})),sales:d.sales,readyDispatches:d.readyDispatches || [],estimates:d.estimates||[],invoices:d.invoices||[]} : {};
         const publicProducts=(d.productIntakes || []).filter(p=>p.stage==='Published').map(p=>({
           id:p.id,name:p.name,code:p.code,stage:p.stage,applicationCode:p.applicationCode,application:p.application,category:p.category,family:p.family,
           description:p.description,specifications:p.specifications,image:p.image,variants:p.variants,accessories:p.accessories,
@@ -214,7 +219,7 @@ export default async function handler(req,res) {
         result.state={name:d.name,currency:d.currency,tables:[],ingredients:[],batches:[],activity:[],menu:[],kots:[],sales:[],
           ...stockView,...salesView,productIntakes:publicProducts};
       }
-      return res.json({...result,canWrite,canDispatch,canBill:billing,canSeed:access.admin,email,
+      return res.json({...result,canWrite,canReceive,canPurchase,canDispatch,canBill:billing,canSeed:access.admin,email,
         ...(action === "productionLoad" && (manufacturing || sales) ? {housingData:housingConfiguration,housingBomMaster} : {}),
         ...(action === "productionLoad" && manufacturing ? {housingDatabase} : {}),
         ...(action === "productionLoad" && purchasing ? {housingSupplierAliases:purchaseHousingAliases} : {})});

@@ -39,6 +39,16 @@ function retinaService_(input) {
       schedule(project,anchor,'Annual maintenance',12);
       schedule(project,anchor,'Lighting designer staging',12);
     }
+    function serviceApproved(request) {
+      if (!request.diagnosis || !request.diagnosis.findings) throw Error('Record the diagnosis or survey first.');
+      if (request.warranty === 'Verification pending') throw Error('Confirm warranty coverage first.');
+      if (request.warranty === 'Out of warranty' && !request.approval) throw Error('Record the customer’s estimate approval first.');
+    }
+    function serviceUrl(value,label) {
+      var v = str(value,2048);
+      if (v && !/^https:\/\/[^\s]+$/i.test(v)) throw Error('Enter a valid HTTPS ' + label + ' link.');
+      return v;
+    }
     var id;
     if(c.type==='project') {
       var project=c.id?get(data.projects,c.id):{id:Utilities.getUuid(),history:[],supplies:[],documents:[]};
@@ -73,18 +83,70 @@ function retinaService_(input) {
       event(project,'Document linked',str(c.title));id=project.id;
     } else if(c.type==='request') {
       var project=get(data.projects,c.projectId), request={id:Utilities.getUuid(),ref:'SR-'+String(data.requests.length+1).padStart(4,'0'),projectId:project.id,createdAt:now,status:'Open',history:[]};
-      Object.assign(request,fields(['product','invoice','serial','description','assignee','notes','evidence'],c));
+      Object.assign(request,fields(['product','invoice','serial','description','assignee','notes','evidence','sourceReference'],c));
       request.description=required(c.description,'complaint description');
+      request.channel=pick(c.channel || 'Other',['WhatsApp','Email','Phone','In person','Other']);
+      request.route=pick(c.route || 'Site diagnosis',['Issue identified','Site diagnosis','Resolve during visit']);
       request.quantity=Number(c.quantity||1);if(!Number.isSafeInteger(request.quantity)||request.quantity<1||request.quantity>1000000)throw Error('Enter a positive affected quantity.');
       request.priority=pick(c.priority,['Normal','Urgent','Emergency']);
       if(request.evidence&&!/^https:\/\/[^\s]+$/i.test(request.evidence))throw Error('Enter a valid HTTPS evidence link.');
       request.due=c.due?date(c.due):'';
       request.warranty=pick(c.warranty,['Verification pending','Under warranty','Out of warranty']);
       event(request,'Request received',request.description);data.requests.push(request);id=request.id;
+    } else if(['requestVisit','requestDiagnosis','requestQuote','requestApproval','requestCompletion'].indexOf(c.type)>=0) {
+      var request=get(data.requests,c.id);
+      if(request.status==='Closed')throw Error('This service request is closed.');
+      if(c.type==='requestVisit') {
+        request.siteVisit={date:date(c.date),engineer:required(c.engineer,'assigned engineer'),stockReference:str(c.stockReference),parts:str(c.parts,2000),notes:str(c.notes,2000)};
+        request.assignee=request.siteVisit.engineer;
+        request.status='Site visit / inspection';
+        event(request,'Site visit scheduled',request.siteVisit.date+' · '+request.siteVisit.engineer);
+      } else if(c.type==='requestDiagnosis') {
+        request.diagnosis={findings:required(c.findings,'diagnosis findings'),faults:str(c.faults,2000),replacements:str(c.replacements,2000),
+          url:serviceUrl(c.url,'survey report'),at:now,by:input.email};
+        request.warranty=pick(c.warranty,['Verification pending','Under warranty','Out of warranty']);
+        if(request.approval){event(request,'Estimate approval reset','Diagnosis changed');delete request.approval;}
+        delete request.quote;
+        request.status='Technical assessment';
+        event(request,'Diagnosis recorded',request.diagnosis.findings);
+      } else if(c.type==='requestQuote') {
+        if(!request.diagnosis || request.warranty!=='Out of warranty')throw Error('Confirm an out-of-warranty diagnosis first.');
+        var quoteCents=cash(c.amount);
+        if(quoteCents<=0)throw Error('Enter the proposed amount.');
+        request.quote={reference:request.ref+'-EST',scope:required(c.scope,'work and replacement scope'),
+          cents:quoteCents,at:now,by:input.email};
+        delete request.approval;
+        request.estimateReference=request.quote.reference;
+        event(request,'Service estimate prepared',request.quote.reference);
+      } else if(c.type==='requestApproval') {
+        if(!request.diagnosis || request.warranty!=='Out of warranty')throw Error('Record the diagnosis and confirm out-of-warranty status first.');
+        var approvedCents=cash(c.amount);
+        if(approvedCents<=0)throw Error('Enter the approved estimate amount.');
+        request.approval={reference:required(c.reference,'estimate reference'),cents:approvedCents,
+          approvedBy:required(c.approvedBy,'customer approving the work'),channel:pick(c.channel,['WhatsApp','Email','Phone','In person','Other']),
+          url:serviceUrl(c.url,'approval evidence'),at:now,by:input.email};
+        request.estimateReference=request.approval.reference;
+        event(request,'Customer approval recorded',request.estimateReference);
+      } else {
+        serviceApproved(request);
+        var signed=serviceUrl(c.signedForm,'signed completion form');
+        if(!signed)throw Error('Attach the signed completion form to close the request.');
+        request.completion={date:date(c.date),customer:required(c.customer,'customer signatory'),
+          work:required(c.work,'work completed'),signedForm:signed,at:now,by:input.email};
+        request.resolution=request.completion.work;
+        request.status='Closed';
+        request.closedAt=now;
+        event(request,'Signed completion recorded',request.completion.customer);
+      }
+      id=request.id;
     } else if(c.type==='requestUpdate') {
       var request=get(data.requests,c.id);
       var status=pick(c.status,['Open','Technical assessment','Site visit / inspection','Under service','Awaiting customer confirmation','Closed']);
-      if(status==='Closed' && !str(c.resolution))throw Error('Record the resolution before closing.');
+      if(request.status==='Closed' && status!=='Closed')throw Error('This service request is closed.');
+      if((status==='Closed' || status==='Awaiting customer confirmation') && request.status!=='Closed')
+        throw Error('Use the completion form to record the work and signed customer acceptance.');
+      var proposedWarranty=pick(c.warranty,['Verification pending','Under warranty','Out of warranty']);
+      if(status==='Under service') serviceApproved(Object.assign({},request,{warranty:proposedWarranty}));
       Object.assign(request,fields(['assignee','resolution','jobReference','estimateReference','supplier','component'],c));
       request.status=status;request.warranty=pick(c.warranty,['Verification pending','Under warranty','Out of warranty']);
       request.costCents=cash(c.cost||0);request.rating=c.rating?pick(c.rating,['1','2','3','4','5']):'';
