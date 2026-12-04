@@ -143,6 +143,39 @@ function retinaEstimateMutation_(state, input) {
   if (input.action === 'purchasePrepare') return retinaPreparePurchaseRows_(state,data.rows,input.email);
   if (input.action === 'purchaseReceive') {
     var pending = state.pendingPurchaseReceipts || [];
+    if (data.previousPurchaseId) {
+      var prev = (state.previousPurchases || []).find(function(row) { return row.id === data.previousPurchaseId; });
+      if (!prev) throw Error('Uploaded purchase row not found.');
+      if (prev.checkedInAt || state.batches.some(function(batch) { return batch.id === prev.id && batch.purchaseReceipt; })) {
+        return {received:0};
+      }
+      if (!String(prev.sku || '').trim()) throw Error('Link a Retina SKU to this purchase row before check-in.');
+      var cleanStr = function(v) { return String(v == null ? '' : v).trim(); };
+      var receivedDate = cleanStr(data.received) || prev.received || prev.invoiceDate || Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
+      var postedPrev = retinaReceivePurchaseRows_(state, [{
+        id: prev.id,
+        sku: prev.sku,
+        description: prev.description || prev.sku,
+        supplier: prev.supplier || '',
+        invoice: prev.invoice || '',
+        invoiceDate: prev.invoiceDate || '',
+        po: prev.po || '',
+        attachment: prev.attachment || '',
+        received: receivedDate,
+        qty: data.qty || prev.qty,
+        cost: prev.cost == null ? '' : String(Math.round(Number(prev.cost) * 100) / 100),
+        room: data.room,
+        shelf: data.shelf,
+        condition: data.condition || prev.condition || 'New',
+        lot: data.lot || prev.lot || '',
+        checkedBy: input.email
+      }]);
+      prev.checkedInAt = new Date().toISOString();
+      prev.checkedInBy = input.email;
+      prev.checkedInLocation = cleanStr(data.room) + ' · ' + cleanStr(data.shelf);
+      retinaRefreshPurchaseRequestStatuses_(state);
+      return postedPrev;
+    }
     var receipt = pending.find(function(row) { return row.id === data.id; });
     if (!receipt) {
       if (state.batches.some(function(batch) { return batch.id === data.id && batch.purchaseReceipt; })) return {received:0};
@@ -756,14 +789,19 @@ function retinaLinkPreviousPurchaseSku_(state, data) {
 }
 
 function retinaDeletePreviousPurchase_(state, data) {
-  var id = String(data && data.id || '').trim();
-  if (!id) throw Error('Select an uploaded purchase row to remove.');
+  var clean = function(value) { return String(value == null ? '' : value).trim(); };
+  var ids = Array.isArray(data && data.ids) ? data.ids.map(clean).filter(Boolean).slice(0, 500) : [];
+  if (!ids.length && data && data.id) ids = [clean(data.id)];
+  if (!ids.length) throw Error('Select at least one uploaded purchase row to remove.');
   var list = state.previousPurchases || [];
-  var target = list.find(function(row) { return row.id === id; });
-  if (!target) return { deleted:null };
-  if (data.generalOnly && target.kind !== 'General') throw Error('Accounts can only remove general purchase records.');
-  state.previousPurchases = list.filter(function(row) { return row.id !== id; });
-  return { deleted:id };
+  var removeSet = new Set(ids);
+  if (data && data.generalOnly) {
+    var blocked = list.some(function(row) { return removeSet.has(row.id) && row.kind !== 'General'; });
+    if (blocked) throw Error('Accounts can only remove general purchase records.');
+  }
+  var before = list.length;
+  state.previousPurchases = list.filter(function(row) { return !removeSet.has(row.id); });
+  return { deleted: before - state.previousPurchases.length, ids: ids };
 }
 
 function retinaRefreshPurchaseRequestStatuses_(state) {

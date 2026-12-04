@@ -2182,12 +2182,21 @@ function mountRegister(root) {
       ${btn("Upload","upload-purchase-template","general")}
       <input type="file" id="general-purchase-upload-input" accept=".csv,.xls,.xlsx" multiple hidden>
     </div>` : "";
-    const generalHistoryRows = generalRows.slice().reverse().slice(0,100).map(row => `<tr>
+    const canDeleteGen = canRequest || canReceive;
+    const genSlice = generalRows.slice().reverse().slice(0,100);
+    const generalVisibleIds = genSlice.map(r => r.id);
+    const genSelectedVisible = generalVisibleIds.filter(id => selectedPreviousPurchases.has(id)).length;
+    const generalHistoryRows = genSlice.map(row => `<tr>
+      ${canDeleteGen ? `<td><input type="checkbox" data-prev-select="${esc(row.id)}" aria-label="Select purchase row" ${selectedPreviousPurchases.has(row.id) ? "checked" : ""}></td>` : ""}
       <td>${esc(row.invoiceDate || "—")}</td><td>${esc(row.invoice)}</td><td>${esc(row.supplier)}</td>
       <td>${esc(row.description)}</td><td>${esc(row.qty)} ${esc(row.unit)}</td>
       <td>${Number.isFinite(row.cost) ? priced(row.cost) : "—"}</td>
       <td>${row.attachment ? `<a href="${esc(row.attachment)}" target="_blank" rel="noopener noreferrer">Bill</a>` : "—"}</td>
-      <td>${(canRequest || canReceive) ? btn("Remove","delete-previous-purchase",row.id,"mini") : ""}</td></tr>`).join("");
+      <td>${canDeleteGen ? btn("Remove","delete-previous-purchase",row.id,"mini") : ""}</td></tr>`).join("");
+    const genBulkBar = canDeleteGen && genSlice.length ? `<div class="row receipt-controls">
+      ${btn(genSelectedVisible === genSlice.length ? "Unselect Shown" : "Select Shown (" + genSlice.length + ")", "prev-purchase-toggle-general", "", "mini")}
+      ${selectedPreviousPurchases.size ? btn("Delete Selected (" + selectedPreviousPurchases.size + ")", "delete-selected-previous-purchases", "", "primary mini") + " " + btn("Clear Selection", "prev-purchase-clear-select", "", "mini") : ""}
+    </div>` : "";
     return heading("","General Purchase Requests","Office supplies, tools, and services.",
       canRequest && !requestDraft ? btn("+ Add Request","general-request-new","","primary") : "") +
       (requestDraft ? panel("","New Purchase Request",`<div id="general-request-editor"><div class="fields">
@@ -2206,7 +2215,7 @@ function mountRegister(root) {
         (purchaseImportPreview?.targetPage === 22 ? purchaseImportReviewMarkup() : "") +
         `<label>Check Last Purchase Price &amp; Avg. Price<input type="search" id="general-price-query" placeholder="Type product, service, or item name…" value="${esc(generalPriceQuery)}"></label>` +
         `<div id="general-price-matches">${generalPriceQuery.trim() ? purchaseInvoiceMatches(generalPriceQuery) : empty("Search any general product above to check its last purchase price and average price.")}</div>` +
-        (generalHistoryRows ? `<h3>Uploaded General Purchases (${generalRows.length})</h3>` + grid(["Date","Invoice No.","Supplier","Description as Billed","Qty","Unit Cost","Attachment",""],generalHistoryRows) : ""));
+        (generalHistoryRows ? `<h3>Uploaded General Purchases (${generalRows.length})</h3>` + genBulkBar + grid([...(canDeleteGen ? ["Select"] : []),"Date","Invoice No.","Supplier","Description as Billed","Qty","Unit Cost","Attachment",""],generalHistoryRows) : ""));
   }
 
   let purchaseSelection = "", purchaseEditor = null;
@@ -2291,6 +2300,8 @@ function mountRegister(root) {
   const receiptDrafts = new Map();
   let savingReceipts = false, purchaseImportPreview = null, savingPurchaseImport = false;
   let previousPurchaseFilter = "all", previousPurchaseQuery = "", previousPurchaseOffset = 0;
+  const selectedPreviousPurchases = new Set();
+  let lastVisiblePreviousIds = [], lastFilteredPreviousIds = [], lastGeneralPreviousIds = [];
   let linkSkuModalState = null;
   const receiptColumns = [
     ["sku","Retina SKU",195],["product","Product Name",170],["photo","Thumbnail",100],
@@ -2643,6 +2654,8 @@ function mountRegister(root) {
   function uploadedPreviousPurchasesPanel() {
     const all = (db.previousPurchases || []).slice().reverse();
     if (!all.length) return "";
+    const existingIds = new Set(all.map(r => r.id));
+    for (const id of [...selectedPreviousPurchases]) if (!existingIds.has(id)) selectedPreviousPurchases.delete(id);
     const unlinkedCount = all.filter(r => !String(r.sku || "").trim()).length;
     const linkedCount = all.length - unlinkedCount;
     const q = previousPurchaseQuery.trim().toLowerCase();
@@ -2657,12 +2670,23 @@ function mountRegister(root) {
     const maxOffset = Math.max(0, Math.floor((filtered.length - 1) / pageSize) * pageSize);
     if (previousPurchaseOffset > maxOffset) previousPurchaseOffset = maxOffset;
     const slice = filtered.slice(previousPurchaseOffset, previousPurchaseOffset + pageSize);
+    lastFilteredPreviousIds = filtered.map(r => r.id);
+    lastVisiblePreviousIds = slice.map(r => r.id);
+    const allPageSelected = slice.length > 0 && slice.every(r => selectedPreviousPurchases.has(r.id));
+    const allFilteredSelected = filtered.length > 0 && filtered.every(r => selectedPreviousPurchases.has(r.id));
     const rowsHtml = slice.map(row => {
-      const item = row.sku ? find(db.ingredients, row.sku) : null;
+      const hasSku = Boolean(String(row.sku || "").trim());
+      const item = hasSku ? find(db.ingredients, row.sku) : null;
       const image = item?.image || (row.sku && housingCardCatalogue({id:row.sku,code:row.sku})?.image);
-      const skuCell = `${item ? btn(item.id,"component-details",item.id,"mini") : (row.sku ? `<strong>${esc(row.sku)}</strong>` : "—")}
-        ${canReceive ? btn(row.sku ? "Change SKU" : "Link SKU","purchase-link-sku",row.id,"mini") : ""}`;
+      const skuCell = hasSku
+        ? (item ? btn(item.id,"component-details",item.id,"mini") : `<strong>${esc(row.sku)}</strong>`)
+        : `— ${canReceive ? btn("Link SKU","purchase-link-sku",row.id,"mini") : ""}`;
+      const checkInControl = !hasSku ? ""
+        : row.checkedInAt ? `<span class="draft">Checked in${row.checkedInLocation ? " · " + esc(row.checkedInLocation) : ""}</span>`
+        : canDispatch ? btn("Check In","checkin-previous-purchase",row.id,"mini primary") : "";
+      const actionCell = `<div class="sku-cell-wrap">${checkInControl}${hasSku && canReceive ? btn("Unlink","purchase-unlink-sku",row.id,"mini") : ""}${canReceive ? btn("Remove","delete-previous-purchase",row.id,"mini") : ""}</div>`;
       return `<tr>
+        ${canReceive ? `<td><input type="checkbox" data-prev-select="${esc(row.id)}" aria-label="Select purchase row" ${selectedPreviousPurchases.has(row.id) ? "checked" : ""}></td>` : ""}
         <td><div class="sku-cell-wrap">${skuCell}</div></td>
         <td>${esc(item?.name || "—")}</td>
         <td>${image ? `<img src="${esc(image)}" alt="" loading="lazy">` : "—"}</td>
@@ -2674,7 +2698,7 @@ function mountRegister(root) {
         <td>${esc(row.qty)} ${esc(row.unit || "")}</td>
         <td>${row.cost == null ? "—" : priced(row.cost)}</td>
         <td>${row.attachment ? `<a href="${esc(row.attachment)}" target="_blank" rel="noopener noreferrer">Bill</a>` : "—"}</td>
-        <td>${canReceive ? btn("Remove","delete-previous-purchase",row.id,"mini") : ""}</td>
+        <td>${actionCell}</td>
       </tr>`;
     }).join("");
     const controls = `<div class="purchase-history-controls">
@@ -2682,15 +2706,21 @@ function mountRegister(root) {
       <button type="button" class="btn mini" data-action="prev-purchase-filter" data-id="unlinked" aria-pressed="${previousPurchaseFilter === "unlinked"}">Needs SKU Link (${unlinkedCount})</button>
       <button type="button" class="btn mini" data-action="prev-purchase-filter" data-id="linked" aria-pressed="${previousPurchaseFilter === "linked"}">Linked (${linkedCount})</button>
       <input type="search" id="previous-purchase-search" placeholder="Search SKU, description, supplier, invoice…" value="${esc(previousPurchaseQuery)}">
+      ${canReceive && slice.length ? btn(allPageSelected ? "Unselect Page" : "Select Page (" + slice.length + ")", "prev-purchase-toggle-page", "", "mini") : ""}
+      ${canReceive && filtered.length > slice.length ? btn(allFilteredSelected ? "Unselect All Matching" : "Select All (" + filtered.length + ")", "prev-purchase-select-filtered", "", "mini") : ""}
+      ${canReceive && selectedPreviousPurchases.size ? btn("Delete Selected (" + selectedPreviousPurchases.size + ")", "delete-selected-previous-purchases", "", "primary mini") + " " + btn("Clear Selection", "prev-purchase-clear-select", "", "mini") : ""}
     </div>`;
     const pager = filtered.length > pageSize ? `<div class="row receipt-controls">
       ${previousPurchaseOffset > 0 ? btn("Previous 100","prev-purchase-page",String(Math.max(0,previousPurchaseOffset - pageSize)),"mini") : ""}
       <span class="muted">Showing ${previousPurchaseOffset + 1}–${Math.min(filtered.length, previousPurchaseOffset + pageSize)} of ${filtered.length}</span>
       ${previousPurchaseOffset + pageSize < filtered.length ? btn("Next 100","prev-purchase-page",String(previousPurchaseOffset + pageSize),"mini") : ""}
     </div>` : "";
+    const cols = [...(canReceive ? [[46, `<input type="checkbox" id="prev-purchase-select-all" aria-label="Select all visible rows" ${allPageSelected ? "checked" : ""}>`]] : []),
+      [165,"Retina SKU"],[175,"Product Name"],[80,"Thumbnail"],[235,"Description as Billed"],[175,"Supplier"],
+      [130,"Invoice No."],[105,"Invoice Date"],[100,"Type"],[95,"Qty"],[110,"Unit Cost"],[70,"Bill"],[235,"Actions"]];
     return panel("","Uploaded Previous Purchases",
-      controls + pager + (rowsHtml ? housingDatabaseGrid("Uploaded Previous Purchases",[205,175,85,245,180,135,105,110,95,110,75,90],
-        ["Retina SKU","Product Name","Thumbnail","Description as Billed","Supplier","Invoice No.","Invoice Date","Type","Qty","Unit Cost","Bill",""].map(l => `<th scope="col">${esc(l)}</th>`).join(""), rowsHtml)
+      controls + pager + (rowsHtml ? housingDatabaseGrid("Uploaded Previous Purchases", cols.map(c => c[0]),
+        cols.map(([w,label],i) => (canReceive && i === 0) ? `<th scope="col">${label}</th>` : `<th scope="col">${esc(label)}</th>`).join(""), rowsHtml)
         : empty("No uploaded previous purchases match this filter.")));
   }
 
@@ -2802,7 +2832,17 @@ function mountRegister(root) {
       housingDatabaseGrid("Awaiting Warehouse Check-in",[140,135,240,105,180,130,150,160],
         ["Purchase Order","Invoice","Retina SKU / Product","Qty","Checked by","Rack No.","Crate / Carton No.",""].map(label =>
           `<th scope="col">${esc(label)}</th>`).join(""),pendingRows)) : "";
-    return `<section id="purchase-receipts">${pending}${panel("","Purchase Receipts",
+    const releasedPos = (db.purchaseOrders || []).filter(order => order.status === "Released" && !order.requestId && (order.lines || []).some(line => {
+      const posted = sum((db.batches || []).filter(b => b.purchaseReceipt?.po === order.ref && b.ingredient === line.sku).map(b => b.receivedQty));
+      const inPending = sum((db.pendingPurchaseReceipts || []).filter(r => r.po === order.ref && r.sku === line.sku).map(r => Number(r.qty)));
+      return posted + inPending < line.qty - 0.000001;
+    }));
+    const releasedPoPanel = releasedPos.length && canReceive ? panel("","Released Purchase Orders · Ready for Check-in",
+      grid(["PO Ref","Supplier","Lines","Action"], releasedPos.map(order => `<tr><th scope="row">${esc(order.ref)}</th>
+        <td>${esc(order.supplier)}</td>
+        <td>${(order.lines || []).map(l => esc(l.sku + " × " + l.qty)).join(", ")}</td>
+        <td>${btn("Check In Material","purchase-order-receipt",order.id,"mini primary")}</td></tr>`).join(""))) : "";
+    return `<section id="purchase-receipts">${releasedPoPanel}${pending}${panel("","Purchase Receipts",
       controls + skuList + `<p id="receipt-error" class="error" role="alert"></p>` +
       (purchaseImportPreview?.targetPage === 1 ? purchaseImportReviewMarkup() : "") +
       (draftRows || posted ? housingDatabaseGrid("Purchase Receipts",receiptColumns.map(col => col[2]),
@@ -5962,13 +6002,88 @@ function mountRegister(root) {
     },
     "prev-purchase-filter": id => { previousPurchaseFilter = id; previousPurchaseOffset = 0; render(); },
     "prev-purchase-page": id => { previousPurchaseOffset = Math.max(0, Number(id) || 0); render(); },
+    "prev-purchase-toggle-page": () => {
+      const allSel = lastVisiblePreviousIds.length && lastVisiblePreviousIds.every(id => selectedPreviousPurchases.has(id));
+      for (const id of lastVisiblePreviousIds) allSel ? selectedPreviousPurchases.delete(id) : selectedPreviousPurchases.add(id);
+      render();
+    },
+    "prev-purchase-select-filtered": () => {
+      const allSel = lastFilteredPreviousIds.length && lastFilteredPreviousIds.every(id => selectedPreviousPurchases.has(id));
+      for (const id of lastFilteredPreviousIds) allSel ? selectedPreviousPurchases.delete(id) : selectedPreviousPurchases.add(id);
+      render();
+    },
+    "prev-purchase-toggle-general": () => {
+      const generalIds = (db.previousPurchases || []).filter(r => r.kind === "General").slice().reverse().slice(0,100).map(r => r.id);
+      const allSel = generalIds.length && generalIds.every(id => selectedPreviousPurchases.has(id));
+      for (const id of generalIds) allSel ? selectedPreviousPurchases.delete(id) : selectedPreviousPurchases.add(id);
+      render();
+    },
+    "prev-purchase-clear-select": () => { selectedPreviousPurchases.clear(); render(); },
+    "purchase-unlink-sku": async (id, button) => {
+      if (!canReceive) return;
+      const row = find(db.previousPurchases || [], id);
+      if (!row || !row.sku) return;
+      if (button) button.disabled = true;
+      try {
+        await productionRequest("purchaseHistoryLinkSku", { estimate: { ids: [id], sku: "" } });
+        await loadProduction();
+        note("Unlinked SKU from uploaded purchase row.");
+      } finally { if (button?.isConnected) button.disabled = false; }
+    },
+    "checkin-previous-purchase": id => {
+      if (!canDispatch) throw Error("Warehouse access is required for stock check-in.");
+      const row = find(db.previousPurchases || [], id);
+      if (!row) return;
+      if (!row.sku) throw Error("Link a Retina SKU before checking in this material.");
+      if (row.checkedInAt) throw Error("This purchase row is already checked in.");
+      const item = find(db.ingredients, row.sku);
+      const existingBatch = db.batches.find(b => b.ingredient === row.sku && b.room && b.shelf);
+      modal("Warehouse Check-In · " + row.sku,
+        `<p><strong>${esc(item?.name || row.description)}</strong></p>` +
+        `<p>${esc([row.po ? "PO " + row.po : "", row.invoice ? "Inv " + row.invoice : "", row.supplier].filter(Boolean).join(" · "))}</p>` +
+        `<p>Quantity: <strong>${esc(row.qty)} ${esc(item?.unit || row.unit || "")}</strong>${row.cost != null ? " · Unit cost: " + priced(row.cost) : ""}</p>` +
+        input("room", "Rack No. / Storage Bay", row.room || existingBatch?.room || "") +
+        input("shelf", "Crate / Carton No.", row.shelf || existingBatch?.shelf || "") +
+        input("received", "Check-in Date", row.received || day(), "date", "required maxlength='10'") +
+        options("condition", "Condition", values(["New", "Used", "Damaged"]), row.condition || "New") +
+        input("lot", "Batch Reference (optional)", row.lot || "", "text", "maxlength='120'"),
+        async form => {
+          await productionRequest("purchaseReceive", {
+            estimate: {
+              previousPurchaseId: row.id,
+              room: required(form, "room"),
+              shelf: required(form, "shelf"),
+              received: required(form, "received"),
+              condition: required(form, "condition"),
+              lot: read(form, "lot")
+            }
+          });
+          await loadProduction();
+          note("Material checked into Actual Stock (" + row.sku + ").");
+        }, "Confirm Check In");
+    },
     "delete-previous-purchase": id => {
       const row = find(db.previousPurchases || [], id);
       if (!row) return;
       modal("Remove Uploaded Purchase", `<p>${esc(row.description)} · ${esc(row.supplier)} · ${esc(row.invoice)}</p>`, async () => {
         await productionRequest("purchaseHistoryDelete", {estimate:{id}});
+        selectedPreviousPurchases.delete(id);
         await loadProduction();
       }, "Remove");
+    },
+    "delete-selected-previous-purchases": () => {
+      const ids = [...selectedPreviousPurchases].filter(id => find(db.previousPurchases || [], id));
+      if (!ids.length) return;
+      modal("Bulk Remove Uploaded Purchases",
+        `<p>Permanently remove <strong>${ids.length}</strong> selected uploaded purchase row(s)?</p>`,
+        async () => {
+          for (let i = 0; i < ids.length; i += 250) {
+            await productionRequest("purchaseHistoryDelete", { estimate: { ids: ids.slice(i, i + 250) } });
+          }
+          selectedPreviousPurchases.clear();
+          await loadProduction();
+          note(`Removed ${ids.length} uploaded purchase row(s).`);
+        }, "Remove Selected");
     },
     "checkin-purchase-row": async (id,button) => {
       if (!canDispatch) return;
@@ -6267,6 +6382,19 @@ function mountRegister(root) {
       } catch (error) {
         note(error.message);
       }
+      return;
+    }
+    if (event.target.id === "prev-purchase-select-all") {
+      const checked = event.target.checked;
+      for (const id of lastVisiblePreviousIds) checked ? selectedPreviousPurchases.add(id) : selectedPreviousPurchases.delete(id);
+      render();
+      return;
+    }
+    if (event.target.matches?.("[data-prev-select]")) {
+      const id = event.target.dataset.prevSelect;
+      if (event.target.checked) selectedPreviousPurchases.add(id);
+      else selectedPreviousPurchases.delete(id);
+      render();
       return;
     }
     if (event.target.matches?.("[data-import-select]") && purchaseImportPreview) {
