@@ -4,6 +4,7 @@ import housingSupplierAliases from "../server/housing-supplier-aliases.js";
 import housingDatabase from "../server/housing-database.js";
 import housingData from "../server/housing-config-data.js";
 import crypto from 'node:crypto';
+import { Readable } from 'node:stream';
 import { OAuth2Client, JWT } from 'google-auth-library';
 import { google } from 'googleapis';
 
@@ -55,7 +56,9 @@ function accessFor(employee) {
   const assigned = normalizeDepartment(employee.Department || employee.department);
   const department = Object.entries(DEPARTMENT_NAMES).find(([id, name]) =>
     assigned && [id, normalizeDepartment(name), normalizeDepartment(name + ' Department')].includes(assigned))?.[0];
-  return {role, admin:role==='admin', departments:role==='admin' ? Object.keys(DEPARTMENT_NAMES) : department ? [department] : []};
+  const warehouse = ['warehouse','warehouse team','warehouse department','stockroom'].includes(assigned);
+  return {role, admin:role==='admin', warehouse, departments:role==='admin' ? Object.keys(DEPARTMENT_NAMES) :
+    warehouse ? ['manufacturing'] : department ? [department] : []};
 }
 function rows(values=[]) {
   const [header=[], ...data] = values;
@@ -95,6 +98,28 @@ export default async function handler(req,res) {
     const access=accessFor(employee);
     const canSee=id=>access.departments.includes(id);
     if(action==='me') return res.json({email,role:employee.Role||employee.role||'Employee',name:profile?.name||email,departments:access.departments});
+    if (action === 'intakeUpload') {
+      const canUpload = access.admin || access.warehouse ||
+        (canSee('manufacturing') && ['store','warehouse'].includes(access.role));
+      if (!canUpload) return res.status(403).json({error:'Product onboarding edit access is required.'});
+      const folder = process.env.RETINA_PRODUCT_DOCUMENTS_FOLDER_ID;
+      if (!folder) return res.status(503).json({error:'Product document storage is not configured. Use an existing document link.'});
+      const name = String(req.body?.name || '').replace(/[\/\\]/g,'_').slice(0,180);
+      const types = {pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',ies:'text/plain',ldt:'text/plain'};
+      const extension = name.split('.').at(-1)?.toLowerCase();
+      const mimeType = Object.hasOwn(types,extension) && types[extension];
+      const encoded = req.body?.encoded;
+      if (!mimeType || typeof encoded !== 'string' || encoded.length > 4000000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))
+        return res.status(400).json({error:'Select a supported product document up to 3 MB.'});
+      const buffer = Buffer.from(encoded,'base64');
+      if (!buffer.length || buffer.length > 3000000) return res.status(400).json({error:'Product document exceeds 3 MB.'});
+      const driveAuth = new JWT({email:process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,key:process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g,'\n'),
+        scopes:['https://www.googleapis.com/auth/drive.file']});
+      const drive = google.drive({version:'v3',auth:driveAuth});
+      const result = await drive.files.create({supportsAllDrives:true,requestBody:{name,parents:[folder]},
+        media:{mimeType,body:Readable.from([buffer])},fields:'id,webViewLink'});
+      return res.json({ok:true,url:result.data.webViewLink || 'https://drive.google.com/file/d/' + result.data.id + '/view'});
+    }
     if (action === 'supplierMasterUnlock') {
       if (!canSee('purchase')) return res.status(403).json({error:'Purchase access is required.'});
       const expected = process.env.RETINA_SUPPLIER_MASTER_PASSWORD;
@@ -142,14 +167,21 @@ export default async function handler(req,res) {
       const result=await upstream.json();
       return res.status(result.ok ? 200 : result.conflict ? 409 : 400).json(result);
     }
-    const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit','invoicePayment','salesProjectCreate'].includes(action);
+    const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails','invoicePayment','salesProjectCreate'].includes(action);
     if(action==='productionLoad' || action==='productionSave' || estimateWrite) {
       const manufacturing=canSee('manufacturing');
       const purchasing=canSee('purchase');
       const sales=canSee('sales');
-      const canWrite=access.admin || (manufacturing && access.role==='store');
-      if(!manufacturing && !purchasing && !sales) return res.status(403).json({error:'This department has no production register access.'});
-      if(estimateWrite && !sales) return res.status(403).json({error:'Sales access is required.'});
+      const billing=sales || canSee('accounts');
+      const catalogueOnly=action==='productionLoad' && canSee('marketing');
+      const canDispatch=access.admin || access.warehouse || (manufacturing && ['store','warehouse'].includes(access.role));
+      const canWrite=canDispatch;
+      if(!manufacturing && !purchasing && !billing && !catalogueOnly) return res.status(403).json({error:'This department has no production register access.'});
+      if(action==='readyDispatch' && !canDispatch) return res.status(403).json({error:'Warehouse access is required to confirm dispatch.'});
+      if(action==='saveDispatchDetails' && !billing && !canDispatch) return res.status(403).json({error:'Sales, Accounts or Warehouse access is required.'});
+      if(estimateWrite && !['readyDispatch','saveDispatchDetails'].includes(action) &&
+         !sales && !(billing && ['invoiceEdit','invoiceIssue','invoicePayment'].includes(action)))
+        return res.status(403).json({error:'Sales access is required.'});
       if(action==='productionSave' && !canWrite) return res.status(403).json({error:'Only Admin or Manufacturing Store users can update production.'});
       const {RETINA_SCRIPT_URL:url, RETINA_SHARED_SECRET:secret}=process.env;
       if(!url || !secret) return res.status(503).json({error:'Apps Script is not configured.'});
@@ -173,10 +205,16 @@ export default async function handler(req,res) {
       if(result.state && !manufacturing) {
         const d=result.state;
         const stockView=purchasing ? {ingredients:d.ingredients,batches:d.batches,activity:d.activity,productionPurchaseRequests:d.productionPurchaseRequests || [],stockOrders:(d.stockOrders || []).map(order=>({...order,lines:order.lines.filter(line=>line.route==="Purchase")})).filter(order=>order.lines.length)} : {};
-        const salesView=sales ? {salesProjects:(d.tables||[]).filter(row=>row.recordType==='project'||['Commercial','Residential','Hospitality','Other project'].includes(row.kind)).map(({id,name,address})=>({id,name,address})),billingProducts:(d.menu||[]).map(({id,code,name,price,configuration,variant,unit,specs,group,hsn})=>({id,code,name,price,configuration,variant,unit,specs,group,hsn})),sales:d.sales,estimates:d.estimates||[],invoices:d.invoices||[]} : {};
-        result.state={name:d.name,currency:d.currency,tables:[],ingredients:[],batches:[],activity:[],menu:[],kots:[],sales:[],...stockView,...salesView};
+        const salesView=billing ? {salesProjects:(d.tables||[]).filter(row=>row.recordType==='project'||['Commercial','Residential','Hospitality','Other project'].includes(row.kind)).map(({id,name,address})=>({id,name,address})),billingProducts:(d.menu||[]).map(({id,code,name,price,configuration,variant,unit,specs,group,hsn})=>({id,code,name,price,configuration,variant,unit,specs,group,hsn})),sales:d.sales,readyDispatches:d.readyDispatches || [],estimates:d.estimates||[],invoices:d.invoices||[]} : {};
+        const publicProducts=(d.productIntakes || []).filter(p=>p.stage==='Published').map(p=>({
+          id:p.id,name:p.name,code:p.code,stage:p.stage,applicationCode:p.applicationCode,application:p.application,category:p.category,family:p.family,
+          description:p.description,specifications:p.specifications,image:p.image,variants:p.variants,accessories:p.accessories,
+          documents:p.documents.filter(doc=>doc.customerVisible)
+        }));
+        result.state={name:d.name,currency:d.currency,tables:[],ingredients:[],batches:[],activity:[],menu:[],kots:[],sales:[],
+          ...stockView,...salesView,productIntakes:publicProducts};
       }
-      return res.json({...result,canWrite,canSeed:access.admin,email,
+      return res.json({...result,canWrite,canDispatch,canBill:billing,canSeed:access.admin,email,
         ...(action === "productionLoad" && (manufacturing || sales) ? {housingData:housingConfiguration,housingBomMaster} : {}),
         ...(action === "productionLoad" && manufacturing ? {housingDatabase} : {}),
         ...(action === "productionLoad" && purchasing ? {housingSupplierAliases:purchaseHousingAliases} : {})});

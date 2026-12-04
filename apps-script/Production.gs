@@ -8,7 +8,7 @@ function productionRegister_(input) {
   var chunkSize = 40000;
   var chunkCount = 30;
   var fieldCount = 3 + chunkCount;
-  var salesMutation = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit','invoicePayment','salesProjectCreate'].indexOf(input.action) !== -1;
+  var salesMutation = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceEdit', 'invoiceIssue', 'readyDispatch', 'saveDispatchDetails','invoicePayment','salesProjectCreate'].indexOf(input.action) !== -1;
   var isSave = input.action === 'productionSave' || salesMutation;
   var encoded = '';
   if (isSave && !salesMutation) {
@@ -92,12 +92,67 @@ function retinaEstimateMutation_(state, input) {
     return newProject;
   }
 
+  if (input.action === 'invoiceIssue') {
+    var issuedInvoice = (state.invoices || []).find(function(invoice) { return invoice.id === data.id; });
+    if (!issuedInvoice || !issuedInvoice.gstMode || !(state.readyDispatches || []).some(function(order) { return order.invoiceId === issuedInvoice.id; }))
+      throw Error('Select an invoice linked to a ready workshop order.');
+    if (issuedInvoice.status !== 'Issued') {
+      issuedInvoice.status = 'Issued';
+      issuedInvoice.issuedAt = new Date().toISOString();
+    }
+    return issuedInvoice;
+  }
+  if (input.action === 'readyDispatch' || input.action === 'saveDispatchDetails') {
+    state.sales = state.sales || [];
+    var done = state.sales.find(function(row) { return row.readyId === data.id; });
+    if (done) return done;
+    var order = (state.readyDispatches || []).find(function(row) { return row.id === data.id; });
+    if (!order) throw Error('This order is not ready for dispatch.');
+    var isHandover = input.action === 'readyDispatch';
+    if (isHandover && !order.dispatchDetails) throw Error('Complete the Ready for Dispatch register first.');
+    var details = isHandover ? order.dispatchDetails : data;
+    var recipient = String(details.recipient || '').trim();
+    var transport = String(details.transport || '').trim();
+    if (!recipient || !transport || recipient.length > 120 || transport.length > 120) throw Error('Enter the recipient and handover reference.');
+    var documentRef = String(details.challan || '').trim();
+    var invoice = (state.invoices || []).find(function(row) { return row.id === order.invoiceId; });
+    if (order.invoiceId) {
+      var received = invoice && (invoice.payments || []).reduce(function(total,row) { return total + row.cents; },invoice.advanceCents || 0);
+      if (!invoice || invoice.status !== 'Issued' || !Number.isSafeInteger(invoice.totalCents) || received < invoice.totalCents)
+        throw Error('Issue the invoice and record the full payment before dispatch.');
+      documentRef = invoice.id;
+    } else if (order.jobType !== 'Mock-up' || !documentRef || documentRef.length > 120) {
+      throw Error('A delivery challan is required for a mock-up.');
+    }
+    if (state.sales.some(function(row) { return row.ref === documentRef; })) throw Error('This document is already in the dispatch register.');
+    if (!isHandover) {
+      var rack = String(data.rack || '').trim(), crate = String(data.crate || '').trim();
+      var packages = Number(data.packages);
+      if (!rack || rack.length > 120 || !crate || crate.length > 120 ||
+          !Number.isSafeInteger(packages) || packages < 1 || packages > 100000)
+        throw Error('Enter the rack, crate and number of packages.');
+      order.dispatchDetails = {recipient:recipient,transport:transport,challan:invoice ? '' : documentRef,
+        rack:rack,crate:crate,packages:packages,preparedAt:new Date().toISOString()};
+      return order;
+    }
+    var dispatchId = 'DISP-' + String(state.sales.length + 1).padStart(4,'0');
+    var now = new Date();
+    var dispatch = Object.assign({},order,{id:dispatchId,readyId:order.id,date:Utilities.formatDate(now,'Asia/Kolkata','yyyy-MM-dd'),
+      ref:documentRef,method:invoice ? 'Invoice' : 'Delivery Challan',recipient:recipient,transport:transport,dispatchedBy:input.email,dispatchedAt:now.toISOString()});
+    state.sales.push(dispatch);
+    state.readyDispatches = state.readyDispatches.filter(function(row) { return row.id !== order.id; });
+    var sheet = (state.productionSheets || []).find(function(row) { return row.id === order.productionSheetId; });
+    if (sheet) { sheet.status = 'Dispatched'; sheet.dispatchRef = documentRef; }
+    if (invoice) { invoice.dispatchId = dispatchId; invoice.dispatchRef = documentRef; }
+    return dispatch;
+  }
+
   if (input.action === 'invoiceEdit' || input.action === 'invoicePayment') {
     var invoice = (state.invoices || []).find(function(row) { return row.id === data.id; });
     if (!invoice) throw Error('Invoice not found.');
     if (input.action === 'invoiceEdit') {
       if (Array.isArray(data.lines) && data.lines.length) {
-        if ((invoice.status && invoice.status !== 'Draft') || (invoice.payments || []).length)
+        if (invoice.totalCents != null || (invoice.status && invoice.status !== 'Draft') || (invoice.payments || []).length)
           throw Error('Products can only be added to a draft invoice before payments are recorded.');
         if (invoice.subtotalCents !== data.expectedSubtotal) throw Error('Reload the invoice before adding products.');
         if (data.lines.length > 300) throw Error('Add up to 300 products at a time.');
@@ -118,6 +173,7 @@ function retinaEstimateMutation_(state, input) {
       invoice.note = String(data.note || '').trim().slice(0,250);
       return invoice;
     }
+    if (invoice.totalCents != null && invoice.status !== 'Issued') throw Error('Issue the invoice before recording payment.');
     invoice.payments = invoice.payments || [];
     var paymentRef = String(data.reference || '').trim();
     if (!paymentRef || paymentRef.length > 120 || !Number.isSafeInteger(data.cents) || data.cents < 1)
@@ -128,9 +184,9 @@ function retinaEstimateMutation_(state, input) {
       return invoice;
     }
     var received = invoice.payments.reduce(function(sum,payment) { return sum + payment.cents; },0);
-    if (data.cents > invoice.subtotalCents - invoice.advanceCents - received)
-      throw Error('Payment exceeds the invoice balance before tax.');
-    invoice.payments.push({reference:paymentRef,cents:data.cents,receivedAt:new Date().toISOString()});
+    if (data.cents > (invoice.totalCents == null ? invoice.subtotalCents : invoice.totalCents) - invoice.advanceCents - received)
+      throw Error('Payment exceeds the invoice balance.');
+    invoice.payments.push({reference:paymentRef,cents:data.cents,method:data.method === 'Cash' ? 'Cash' : 'Bank',receivedAt:new Date().toISOString()});
     return invoice;
   }
   state.estimates = state.estimates || [];
@@ -183,6 +239,9 @@ function retinaEstimateMutation_(state, input) {
     var source = data.source || existing && existing.source || {};
     if (existing && existing.source && existing.source.projectId && source.projectId !== existing.source.projectId)
       throw Error('Use technical output from the same project when issuing a revision.');
+    var gstMode = data.gstMode || existing && existing.gstMode || '';
+    if (['local','interstate'].indexOf(gstMode) === -1) throw Error('Select within-state or outside-state GST treatment.');
+    estimate.gstMode = gstMode;
     estimate.name = name;
     estimate.items = items;
     var localProjectId = String(source.localProjectId || existing && existing.source && existing.source.localProjectId || '').slice(0,100);
@@ -192,7 +251,7 @@ function retinaEstimateMutation_(state, input) {
       technicalVersion:String(source.technicalVersion || '').slice(0,100)};
     if (input.action === 'estimateIssue') {
       estimate.versions = versions;
-      versions.push({version:versions.length+1,revision:versions.length,issuedAt:new Date().toISOString(),name:name,items:items,source:estimate.source});
+      versions.push({version:versions.length+1,revision:versions.length,issuedAt:new Date().toISOString(),name:name,items:items,gstMode:gstMode,source:estimate.source});
     }
     if (!existing) { state.estimateSequence = nextSequence; state.estimates.push(estimate); }
     return estimate;
@@ -237,7 +296,7 @@ function retinaEstimateMutation_(state, input) {
       if (matches.length !== 1) { pending.push(item); return; }
       var product = matches[0];
       lines.push({id:Utilities.getUuid(),dish:product.id,name:product.name,group:product.group,code:item.sku,
-        price:item.cents / 100,recipe:product.recipe,count:item.count,bomRevision:product.bomRevision,configuration:product.configuration,sourceBOM:product.sourceBOM || [],
+        price:item.cents / 100,hsn:item.hsn,unit:item.unit,recipe:product.recipe,count:item.count,bomRevision:product.bomRevision,configuration:product.configuration,sourceBOM:product.sourceBOM || [],
         lengthMm:item.lengthMm,circuit:item.circuit,floor:item.floor,zone:item.zone});
     });
     if (!lines.length && !pending.length) return;
