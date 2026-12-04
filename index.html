@@ -561,8 +561,13 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
     .actual-stock-thumbnail {width:42px;height:38px;object-fit:contain}
     .intake-image {max-width:220px;max-height:160px;object-fit:contain}.intake-description{white-space:pre-line}
     .receipt-controls{margin-bottom:8px;align-items:center}
-    .sku-cell-wrap{display:flex;align-items:center;gap:4px}
+    .sku-cell-wrap{display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap}
     .sku-cell-wrap input{flex:1;min-width:85px}
+    .housing-database-grid .sku-cell-wrap .btn{width:auto}
+    .retina-inventory-pos .housing-database-grid tr.invoice-band-1 > :is(th,td){background:#f4f7f8}
+    .retina-inventory-pos .housing-database-grid tr.invoice-group-start > :is(th,td){border-top:2px solid #8ea2ad}
+    .retina-inventory-pos .housing-database-grid tr.invoice-multi > :first-child{box-shadow:inset 4px 0 0 #28577d}
+    .invoice-badge{display:inline-block;margin-left:4px;padding:1px 5px;border-radius:3px;background:#dce8ee;color:#1b3b4b;font:700 8.5pt/1.25 sans-serif}
     .purchase-import-review{margin:12px 0;padding:12px;border:1px solid var(--ink);background:var(--white)}
     .purchase-import-modes{display:flex;gap:14px;flex-wrap:wrap;margin:8px 0;font-size:13px}
     .purchase-import-modes label{display:flex;align-items:center;gap:6px;margin:0;font-weight:600;cursor:pointer}
@@ -2083,14 +2088,18 @@ function mountRegister(root) {
     const display = value => Number.isFinite(value) ? priced(value) : "—";
     const location = (batches,key) => [...new Set(batches.map(batch => batch[key]).filter(Boolean))].join(" · ");
     const rows = actualStockRows(db).map(({item,live,previous,received,issued,balance,last,value,average}) =>
-      `<tr><th scope="row">${esc(item.id)}</th>
-        <td>${item.image ? `<img class="actual-stock-thumbnail" src="${esc(item.image)}" alt="" loading="lazy">` : "—"}</td>
+      `<tr>
+        <td><div class="sku-cell-wrap">${btn(item.id,"component-details",item.id,"mini")}</div></td>
+        <td>${item.image ? `<img src="${esc(item.image)}" alt="" loading="lazy">` : "—"}</td>
         <td>${esc(item.name)}</td><td>${esc(item.group || "")}</td><td>${esc(item.unit)}</td>
-        <td>${esc(location(live,"room"))}</td><td>${esc(location(live,"shelf"))}</td>
+        <td>${esc(location(live,"room") || "—")}</td><td>${esc(location(live,"shelf") || "—")}</td>
         <td>${previous}</td><td>${received}</td><td>${issued}</td><td><strong>${balance}</strong></td>
-        <td>${display(last)}</td><td>${display(average)}</td><td>${display(value)}</td></tr>`).join("");
-    return panel("","Actual Stock",rows ? grid(["SKU Code","Thumbnail","SKU Name","Type","UoM","Rack No.","Crate / Carton No.",
-      "Previous Stock","Qty In","Qty Out","Balance","Last Purchase Price","Avg. Price","Value of Stock"],rows)
+        <td>${display(last)}</td><td>${display(average)}</td><td>${display(value)}</td>
+      </tr>`).join("");
+    const cols = [[135,"SKU Code"],[85,"Thumbnail"],[220,"SKU Name"],[110,"Type"],[75,"UoM"],[145,"Rack No."],[155,"Crate / Carton No."],
+      [105,"Previous Stock"],[90,"Qty In"],[90,"Qty Out"],[95,"Balance"],[135,"Last Purchase Price"],[120,"Avg. Price"],[130,"Value of Stock"]];
+    return panel("","Actual Stock",rows ? housingDatabaseGrid("Actual Stock", cols.map(c => c[0]),
+      cols.map(([,label]) => `<th scope="col">${esc(label)}</th>`).join(""), rows)
       : empty("No components have been added to the stock register."));
   }
 
@@ -2659,13 +2668,21 @@ function mountRegister(root) {
     const unlinkedCount = all.filter(r => !String(r.sku || "").trim()).length;
     const linkedCount = all.length - unlinkedCount;
     const q = previousPurchaseQuery.trim().toLowerCase();
-    const filtered = all.filter(row => {
+    const rawFiltered = all.filter(row => {
       if (previousPurchaseFilter === "unlinked" && String(row.sku || "").trim()) return false;
       if (previousPurchaseFilter === "linked" && !String(row.sku || "").trim()) return false;
       if (!q) return true;
       const item = row.sku ? find(db.ingredients, row.sku) : null;
       return [row.sku, item?.name, row.description, row.supplier, row.invoice, row.po, row.purchaseType].filter(Boolean).join(" ").toLowerCase().includes(q);
     });
+    const invoiceKeyOf = row => `${String(row.invoice || "").trim().toUpperCase()}|${String(row.supplier || "").trim().toUpperCase()}`;
+    const invoiceGroups = new Map();
+    for (const row of rawFiltered) {
+      const k = invoiceKeyOf(row);
+      if (!invoiceGroups.has(k)) invoiceGroups.set(k, []);
+      invoiceGroups.get(k).push(row);
+    }
+    const filtered = [...invoiceGroups.values()].flat();
     const pageSize = 100;
     const maxOffset = Math.max(0, Math.floor((filtered.length - 1) / pageSize) * pageSize);
     if (previousPurchaseOffset > maxOffset) previousPurchaseOffset = maxOffset;
@@ -2674,7 +2691,15 @@ function mountRegister(root) {
     lastVisiblePreviousIds = slice.map(r => r.id);
     const allPageSelected = slice.length > 0 && slice.every(r => selectedPreviousPurchases.has(r.id));
     const allFilteredSelected = filtered.length > 0 && filtered.every(r => selectedPreviousPurchases.has(r.id));
+    let prevInvoiceKey = null, bandIndex = 0;
     const rowsHtml = slice.map(row => {
+      const invKey = invoiceKeyOf(row);
+      const groupRows = invoiceGroups.get(invKey) || [row];
+      const isGroupStart = invKey !== prevInvoiceKey;
+      if (isGroupStart && prevInvoiceKey !== null) bandIndex = 1 - bandIndex;
+      prevInvoiceKey = invKey;
+      const multi = groupRows.length > 1;
+      const rowClass = [bandIndex ? "invoice-band-1" : "", isGroupStart && slice[0] !== row ? "invoice-group-start" : "", multi ? "invoice-multi" : ""].filter(Boolean).join(" ");
       const hasSku = Boolean(String(row.sku || "").trim());
       const item = hasSku ? find(db.ingredients, row.sku) : null;
       const image = item?.image || (row.sku && housingCardCatalogue({id:row.sku,code:row.sku})?.image);
@@ -2685,14 +2710,15 @@ function mountRegister(root) {
         : row.checkedInAt ? `<span class="draft">Checked in${row.checkedInLocation ? " · " + esc(row.checkedInLocation) : ""}</span>`
         : canDispatch ? btn("Check In","checkin-previous-purchase",row.id,"mini primary") : "";
       const actionCell = `<div class="sku-cell-wrap">${checkInControl}${hasSku && canReceive ? btn("Unlink","purchase-unlink-sku",row.id,"mini") : ""}${canReceive ? btn("Remove","delete-previous-purchase",row.id,"mini") : ""}</div>`;
-      return `<tr>
+      const invoiceCell = `${esc(row.invoice)}${multi && isGroupStart ? `<span class="invoice-badge">${groupRows.length} items</span>` : ""}`;
+      return `<tr${rowClass ? ` class="${rowClass}"` : ""}>
         ${canReceive ? `<td><input type="checkbox" data-prev-select="${esc(row.id)}" aria-label="Select purchase row" ${selectedPreviousPurchases.has(row.id) ? "checked" : ""}></td>` : ""}
         <td><div class="sku-cell-wrap">${skuCell}</div></td>
         <td>${esc(item?.name || "—")}</td>
         <td>${image ? `<img src="${esc(image)}" alt="" loading="lazy">` : "—"}</td>
         <td>${esc(row.description)}</td>
         <td>${esc(row.supplier)}</td>
-        <td>${esc(row.invoice)}</td>
+        <td>${invoiceCell}</td>
         <td>${esc(row.invoiceDate || "—")}</td>
         <td>${esc(row.purchaseType || "Local")}</td>
         <td>${esc(row.qty)} ${esc(row.unit || "")}</td>
