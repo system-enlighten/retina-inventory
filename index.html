@@ -593,6 +593,10 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
     .po-result{display:flex;align-items:center;gap:8px;border:1px solid #a5afb3;padding:8px}
     .po-result img{width:42px;height:38px;object-fit:contain}.po-result div{flex:1}.po-result small{display:block}
     @media(max-width:800px){.po-pos-layout{grid-template-columns:1fr}}
+    .manufacturing-subtabs{display:flex;flex-direction:column;border-left:1px solid var(--soft);margin-left:12px}
+    .manufacturing-subtabs .manufacturing-subtab{font-size:.72rem;padding-left:14px;white-space:normal}
+    .service-photos{display:flex;flex-wrap:wrap;gap:12px}.service-photos a{display:grid;gap:4px}
+    .service-photos img{display:block;width:120px;height:88px;object-fit:cover;border:1px solid var(--soft)}
 </style>
 <link rel="stylesheet" href="/production/product-guide.css?v=original-fonts">
 <script defer src="/production/product-guide.js?v=original-fonts"></script>
@@ -937,11 +941,30 @@ function mountRegister(root) {
     return productionLoad;
   }
 
-  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Sales Analysis", "Sales POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "Maintenance & After-Sales", "Bills", "Product Onboarding", "Purchase Orders", "General Purchase Requests"];
+  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Sales Analysis", "Sales POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "Maintenance & After-Sales", "Bills", "Product Onboarding", "Purchase Orders", "General Purchase Requests", "Product Reliability"];
+  const manufacturingNavigation = [
+    {page:0,label:"Home"},
+    {page:20,label:"R&D",children:[{page:20,label:"Product Onboarding"},{page:23,label:"Product Reliability"}]},
+    {page:2,label:"BOM / Database"},
+    {page:1,label:"Inventory"},
+    {page:7,label:"Workshop",children:[
+      {page:7,label:"Workbenches"},
+      {page:13,label:"Production Sheets"},
+      {page:16,label:"Production Purchases"},
+      {page:5,label:"Dispatch Register"}
+    ]},
+    {page:6,label:"Settings"},
+    {page:12,label:"Teams & Tasks"}
+  ];
+  const salesNavigation = [
+    {page:10,label:"Sales Analysis",children:[{page:17,label:"CRM"}]},
+    {page:11,label:"POS"},{page:8,label:"Estimates"},{page:19,label:"Bills"},{page:9,label:"Invoices"},
+    {page:3,label:"Catalogue"},{page:5,label:"Dispatch"},{page:18,label:"Service Management"}
+  ];
   const departments = [
-    {id:"manufacturing", name:"Manufacturing Operations", scope:"Workshop, inventory, BOMs and R&D", pages:[0,13,1,2,20,3,5,16,6,12]},
+    {id:"manufacturing", name:"Manufacturing Operations", scope:"Workshop, inventory, BOMs and R&D", pages:[...new Set(manufacturingNavigation.flatMap(section => [section.page,...(section.children || []).map(child => child.page)])),3]},
     {id:"marketing", name:"Marketing", scope:"Campaigns and brand materials", pages:[3]},
-    {id:"sales", name:"Sales & Distribution", scope:"Billing, distribution and after-sales service", pages:[11,17,8,19,9,10,18,3,5]},
+    {id:"sales", name:"Sales & Distribution", scope:"Billing, distribution and after-sales service", pages:salesNavigation.flatMap(section => [section.page,...(section.children || []).map(child => child.page)])},
     {id:"purchase", name:"Purchase & Supply Chain", scope:"Suppliers, purchasing and receiving", pages:[1,21,22,14,15,16]},
     {id:"accounts", name:"Accounts", scope:"Ledger, payments and reporting", pages:[19,9,5,22]},
     {id:"legal", name:"Patent & Legal Team", scope:"Patents, IP and contracts", pages:[]},
@@ -1817,7 +1840,12 @@ function mountRegister(root) {
   }
 
   // Tab 01: Assembly Floor & POS
-  function dining() {
+  function manufacturingHome() {
+    return heading("","Production","Released sales orders run oldest first within each priority. Emergency and urgent orders move ahead of standard work.",
+      btn("Open Workshop","page","7")) + productionQueue();
+  }
+
+  function workshop() {
     const active = find(db.tables, selected);
     const projects = db.tables.filter(isProject);
     const project = active && isProject(active) ? active : null;
@@ -1848,7 +1876,7 @@ function mountRegister(root) {
         ${current.materialIssue ? btn("Material challan · " + current.materialIssue.ref,"material-challan",current.materialIssue.id,"mini") : ""}` :
         empty("Assign the next ready sheet from Up for Production.") + kotControls(current));
 
-    return heading("", "Production", "Released sales orders run oldest first within each priority. Emergency and urgent orders move ahead of standard work.") +
+    return heading("", "Workshop", "Assign production sheets to benches and manage active builds.") +
       productionQueue() +
       `<div class="split"><div>${panel("", "Workbenches", plan, "plan")}${panel("", "Projects", projectPlan, "plan")}</div>
       ${panel("01C", esc(project?.name || current?.name || "Current Station Check"),
@@ -3176,7 +3204,7 @@ function mountRegister(root) {
   // Tab 03: BOM & Specifications
   function recipes() {
     const tabs = [["matrix","Fitting Matrix"],["components","Components"],["all","Housing Database"],["linear","Linear Database"],["application","Application-Specific"],["bom","Bill of Materials"]];
-    return heading("", "Database", "", btn("D.10 Exploded View","housing-bom","10") + btn("Product Onboarding","page","20") +
+    return heading("", "BOM / Database", "", btn("D.10 Exploded View","housing-bom","10") + btn("Catalogue","page","3") +
       (canWrite ? btn("Add Component","ingredient","","primary") + (bomView === "bom" ? btn("+ Add Luminaire","dish") : "") : "")) +
       '<nav class="row nomen-view" aria-label="Database views">' + tabs.map(([id,label]) =>
         `<button type="button" class="btn ${bomView === id ? "primary" : ""}" data-action="bom-view" data-id="${id}"
@@ -3207,6 +3235,49 @@ function mountRegister(root) {
     if (!["https:","http:"].includes(url.protocol)) throw Error("Enter an HTTP or HTTPS link.");
     return url.href;
   };
+
+  let reliabilityRows = [], reliabilityError = "", reliabilityPending = false;
+  async function loadProductReliability() {
+    if (reliabilityPending) return;
+    reliabilityPending = true;
+    reliabilityError = "";
+    try { reliabilityRows = (await productionRequest("productReliability")).rows || []; }
+    catch (error) { reliabilityError = error.message; }
+    finally { reliabilityPending = false; if (page === 23) render(); }
+  }
+
+  function reliabilityPatterns(rows) {
+    const byProduct = new Map();
+    for (const ticket of rows) {
+      const label = (ticket.product || ticket.productName || "Unidentified product").trim();
+      const key = label.toUpperCase();
+      if (!byProduct.has(key)) byProduct.set(key,{label,total:0,open:0,modes:new Map()});
+      const product = byProduct.get(key);
+      product.total++;
+      if (ticket.status !== "Closed") product.open++;
+      const mode = ticket.failureMode || ticket.component || "Diagnosis pending";
+      const modeKey = mode.trim().toLowerCase();
+      const found = product.modes.get(modeKey) || {label:mode,count:0};
+      found.count++;
+      product.modes.set(modeKey,found);
+    }
+    return [...byProduct.values()].sort((a,b) => b.total-a.total || a.label.localeCompare(b.label));
+  }
+
+  function productReliabilityPage() {
+    const patterns = reliabilityPatterns(reliabilityRows);
+    const rows = patterns.map(product => `<tr><th scope="row">${esc(product.label)}</th><td>${product.total}</td>
+      <td>${product.open}</td><td>${[...product.modes.values()].sort((a,b)=>b.count-a.count)
+        .map(mode => esc(mode.label + " · " + mode.count)).join("<br>")}</td></tr>`).join("");
+    const feedback = reliabilityRows.filter(row=>row.feedback).slice().reverse().map(row =>
+      `<tr><th scope="row">${esc(row.ref)}</th><td>${esc(row.product || row.productName)}</td>
+        <td>${esc(row.failureMode || row.component)}</td><td>${esc(row.feedback)}</td></tr>`).join("");
+    return heading("","Product Reliability","Complaint trends update from the Service Management tickets.",btn("Refresh","refresh-reliability")) +
+      (reliabilityError ? empty(reliabilityError) : reliabilityPending ? loadingMessage("Loading complaint patterns…") : "") +
+      stats([["Total tickets",reliabilityRows.length],["Products with repeat complaints",patterns.filter(p=>p.total>1 && p.label!=="Unidentified product").length]]) +
+      panel("","Product failure patterns",rows ? grid(["Product / SKU","Tickets","Open","Reported failure modes"],rows) : empty("No tickets yet.")) +
+      panel("","Technical feedback",feedback ? grid(["Ticket","Product","Failure mode","Feedback"],feedback) : empty("No technical notes yet."));
+  }
 
   function productIntakePage() {
     const products = db.productIntakes || [];
@@ -3301,7 +3372,8 @@ function mountRegister(root) {
 
   // Tab 04: Official 66-Page Architectural Catalogue (Native HTML Publication)
   function catalogue() {
-    return publishedFamilies() + "<retina-product-guide></retina-product-guide>";
+    return (department.id === "manufacturing" ? heading("","Catalogue","",btn("Back to BOM / Database","page","2")) : "") +
+      publishedFamilies() + "<retina-product-guide></retina-product-guide>";
   }
 
   // Tab 05: Nomenclature Database (458 Source-Derived Design Codes)
@@ -3624,9 +3696,16 @@ function mountRegister(root) {
 
     $("nav").hidden = directoryOpen || !department?.pages.length;
     $("section-toggle").hidden = $("nav").hidden;
-    $("nav").innerHTML = (department?.pages || []).map(i =>
-      `<button type="button" class="tab" data-action="page" data-id="${i}" ${i === page ? 'aria-current="page"' : ""}>
-        ${esc(pages[i])}</button>`).join("");
+    const navButton = (entry,label = entry.label,child = false,active = entry.page === page) =>
+      `<button type="button" class="tab${child ? " manufacturing-subtab" : ""}" data-action="page" data-id="${entry.page}"
+        ${active ? 'aria-current="page"' : ""}>${esc(label)}</button>`;
+    const groupedNav = department?.id === "manufacturing" ? manufacturingNavigation : department?.id === "sales" ? salesNavigation : null;
+    $("nav").innerHTML = groupedNav ? groupedNav.map(section => {
+      const active = section.page === page || section.children?.some(child => child.page === page);
+      if (!section.children) return navButton(section,section.label,false,active || department.id === "manufacturing" && section.page === 2 && page === 3);
+      return navButton(section,section.label,false,department.id === "sales" && page === section.page) +
+        (active ? `<div class="manufacturing-subtabs">${section.children.map(child => navButton(child,child.label,true)).join("")}</div>` : "");
+    }).join("") : (department?.pages || []).map(i => navButton({page:i,label:pages[i]})).join("");
 
     const screen = $("screen");
     if (directoryOpen) {
@@ -3651,14 +3730,15 @@ function mountRegister(root) {
       return;
     }
     const requiresRegister = page !== 3 && page !== 4;
-    screen.innerHTML = department.id === "manufacturing" || (department.id === "sales" && [8,9,11,17].includes(page)) ? "" : heading("", department.name, department.scope);
+    screen.innerHTML = department.id === "manufacturing" || (department.id === "sales" && [8,9,10,11,17].includes(page)) ? "" : heading("", department.name, department.scope);
     if (!loaded && requiresRegister) {
       screen.insertAdjacentHTML("beforeend", productionLoad
         ? loadingMessage("Loading production register…")
         : panel("Production", "Connect to the production register to continue.", `<p>${btn("Retry connection","reload-production")}</p>`));
       return;
     }
-    if(page === 0) screen.insertAdjacentHTML("beforeend", dining());
+    if(page === 0) screen.insertAdjacentHTML("beforeend", manufacturingHome());
+    else if(page === 7) screen.insertAdjacentHTML("beforeend", workshop());
     else if(page === 1) screen.insertAdjacentHTML("beforeend", inventory());
     else if(page === 2) screen.insertAdjacentHTML("beforeend", recipes());
     else if(page === 3) screen.insertAdjacentHTML("beforeend", catalogue());
@@ -3668,6 +3748,7 @@ function mountRegister(root) {
     else if(page === 20) screen.insertAdjacentHTML("beforeend", productIntakePage());
     else if(page === 21) screen.insertAdjacentHTML("beforeend", purchaseOrdersPage());
     else if(page === 22) screen.insertAdjacentHTML("beforeend", generalPurchasePage());
+    else if(page === 23) screen.insertAdjacentHTML("beforeend", productReliabilityPage());
     else if(page === 6) screen.insertAdjacentHTML("beforeend", settings());
     else if(page === 8 || page === 9) screen.insertAdjacentHTML("beforeend", estimatesPage(page === 9));
     else if(page === 10) screen.insertAdjacentHTML("beforeend", salesAnalysis());
@@ -4460,6 +4541,7 @@ function mountRegister(root) {
   const actions = {
     ...crm.actions,
     ...service.actions,
+    "refresh-reliability": () => loadProductReliability(),
     "supplier-master-unlock": () => {
       if (directoryOpen || department?.id !== "purchase" || page !== 15) return;
       const version = ++supplierUnlockVersion;
@@ -4701,16 +4783,17 @@ function mountRegister(root) {
           return () => actions["production-sheet"](id);
         },"Save draft for Purchase");
     },
+    "workshop-production-sheets": () => { $("dialog").close(); actions.page("13"); },
     "production-sheet": id => {
       const sheet = find(db.productionSheets || [],id);
       if (!sheet) return;
       const benches = openStations(db);
       const pending = sheet.pending || [];
       const next = nextReadySheet(db);
-      const canAssign = canWrite && sheet.id === next?.id && benches.length;
+      const canAssign = page !== 0 && canWrite && sheet.id === next?.id && benches.length;
       const order = salesOrderDetails(db,sheet);
       const materials = sheetMaterialCheck(db,sheet);
-      const canDraftPurchase = canWrite && ["Draft","Assigned"].includes(sheet.status) && materials.some(row => row.short > 0);
+      const canDraftPurchase = page !== 0 && canWrite && ["Draft","Assigned"].includes(sheet.status) && materials.some(row => row.short > 0);
       const rows = sheet.lines.map(line => `<tr><td>${esc(line.code || line.name)}<br>${sourceLocation(line)}</td><td>${cutLength(line)}</td><td>${esc(line.count)}</td><td>${esc(line.bomRevision || "—")}</td>
         <td>${Object.entries(line.recipe || {}).map(([sku,qty]) => `${esc(sku)} × ${esc(qty * line.count)}`).join("<br>")}</td></tr>`).join("");
       modal(sheet.ref + " · " + sheet.name, `<p>${esc(order.ref)} · ${esc(order.route)} · ${esc(order.priority)}</p><p>${esc(sheet.status)}${sheet.bench ? " · " + esc(sheet.bench) : ""}</p>` +
@@ -4724,7 +4807,8 @@ function mountRegister(root) {
         (pending.length ? "<h3>SKUs awaiting a unique product with an approved BOM</h3><ul>" +
           pending.map(item => `<li>${esc(item.sku)} × ${esc(item.count)} · ${cutLength(item)} · ${sourceLocation(item)}</li>`).join("") + "</ul>" +
           (canWrite ? btn("Match products again","production-sheet-match",id) : "") : "") +
-        (sheet.status === "Draft" && sheet.lines.length && !pending.length && canWrite ?
+        (sheet.status === "Draft" && page === 0 ? btn("Open Production Sheets","workshop-production-sheets","","primary") : "") +
+        (page !== 0 && sheet.status === "Draft" && sheet.lines.length && !pending.length && canWrite ?
           productionReviewPending(db,sheet) ? empty("Finalize the technical mapping in Production Sheets first.") : canDraftPurchase ? empty("Resolve material shortages before assigning a workbench.") : sheet.id !== next?.id ? empty("Assign the earlier ready sheet in the queue first.") : benches.length ? options("bench","Send to workbench",benches.map(bench => [bench.id, stationLabel(db, bench)]),benches[0].id)
             : empty("Create or free a workbench before sending this sheet.") : ""),
         canAssign ? form => update(data => {
@@ -4961,6 +5045,7 @@ function mountRegister(root) {
       if (!department?.pages.includes(next)) return;
       if (page === 15 && next !== 15) clearSupplierMaster();
       page = next;
+      if (next === 23) loadProductReliability();
       if (next === 0 && !isProject(find(db.tables,selected) || {})) selected = db.tables.find(isProject)?.id;
       if (next === 7 && !db.tables.some(row => row.id === selected && !isProject(row))) {
         selected = db.tables.find(row => !isProject(row))?.id;

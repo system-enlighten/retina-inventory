@@ -165,16 +165,17 @@ export default async function handler(req,res) {
     const access=accessFor(employee);
     const canSee=id=>access.departments.includes(id);
     if(action==='me') return res.json({email,role:employee.Role||employee.role||'Employee',name:profile?.name||email,departments:access.departments});
-    if (action === 'intakeUpload') {
+    if (action === 'intakeUpload' || action === 'servicePhotoUpload') {
       const canUpload = access.admin || access.warehouse ||
         (canSee('manufacturing') && ['store','warehouse'].includes(access.role));
-      if (!canUpload) return res.status(403).json({error:'Product onboarding edit access is required.'});
+      if (!(action === 'servicePhotoUpload' ? canSee('sales') : canUpload)) return res.status(403).json({error:'Product onboarding edit access is required.'});
       const folder = process.env.RETINA_PRODUCT_DOCUMENTS_FOLDER_ID;
       if (!folder) return res.status(503).json({error:'Product document storage is not configured. Use an existing document link.'});
       const name = String(req.body?.name || '').replace(/[\/\\]/g,'_').slice(0,180);
       const types = {pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',ies:'text/plain',ldt:'text/plain'};
       const extension = name.split('.').at(-1)?.toLowerCase();
       const mimeType = Object.hasOwn(types,extension) && types[extension];
+      if (action === 'servicePhotoUpload' && !['jpg','jpeg','png','webp'].includes(extension)) return res.status(400).json({error:'Choose a JPG, PNG or WebP photo.'});
       const encoded = req.body?.encoded;
       if (!mimeType || typeof encoded !== 'string' || encoded.length > 4000000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))
         return res.status(400).json({error:'Select a supported product document up to 3 MB.'});
@@ -221,8 +222,9 @@ export default async function handler(req,res) {
         .map(type=>components.find(component=>component.types.includes(type))?.long_name).find(Boolean);
       return res.json({ok:true,area:area || ''});
     }
-    if (['crmLoad','crmSave','serviceLoad','serviceSave'].includes(action)) {
-      if (!canSee('sales')) return res.status(403).json({error:'Sales access is required.'});
+    if (['crmLoad','crmSave','serviceLoad','serviceSave','productReliability'].includes(action)) {
+      const reliability = action === 'productReliability';
+      if (!(reliability ? canSee('manufacturing') : canSee('sales'))) return res.status(403).json({error:'Sales access is required.'});
       const {RETINA_SCRIPT_URL:url, RETINA_SHARED_SECRET:secret}=process.env;
       if (!url || !secret) return res.status(503).json({error:'Apps Script is not configured.'});
       const {revision,change}=req.body;
@@ -230,8 +232,13 @@ export default async function handler(req,res) {
           typeof change !== 'object' || Array.isArray(change) || JSON.stringify(change).length > 10000))
         return res.status(400).json({error:'Invalid CRM update.'});
       const upstream=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
-        body:JSON.stringify({action,secret,email,revision,change}),signal:AbortSignal.timeout(18000)});
+        body:JSON.stringify({action:reliability?'serviceLoad':action,secret,email,revision,change}),signal:AbortSignal.timeout(18000)});
       const result=await upstream.json();
+      if (reliability && result.ok) return res.json({ok:true,rows:(result.data?.requests || []).map(ticket=>({
+        ref:ticket.ref,product:ticket.product || '',productName:ticket.productName || '',status:ticket.status,
+        failureMode:ticket.failureMode || '',component:ticket.diagnosis?.faults || ticket.component || '',
+        warranty:ticket.warranty,date:ticket.createdAt,feedback:ticket.rdFeedback?.summary || ''
+      }))});
       return res.status(result.ok ? 200 : result.conflict ? 409 : 400).json(result);
     }
     if (action === 'enlightenProjects' || action === 'enlightenTechnicalOutput') {

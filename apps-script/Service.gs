@@ -83,7 +83,7 @@ function retinaService_(input) {
       event(project,'Document linked',str(c.title));id=project.id;
     } else if(c.type==='request') {
       var project=get(data.projects,c.projectId), request={id:Utilities.getUuid(),ref:'SR-'+String(data.requests.length+1).padStart(4,'0'),projectId:project.id,createdAt:now,status:'Open',history:[]};
-      Object.assign(request,fields(['product','invoice','serial','description','assignee','notes','evidence','sourceReference'],c));
+      Object.assign(request,fields(['product','productName','invoice','serial','description','assignee','notes','evidence','sourceReference'],c));
       request.description=required(c.description,'complaint description');
       request.channel=pick(c.channel || 'Other',['WhatsApp','Email','Phone','In person','Other']);
       request.route=pick(c.route || 'Site diagnosis',['Issue identified','Site diagnosis','Resolve during visit']);
@@ -93,6 +93,25 @@ function retinaService_(input) {
       request.due=c.due?date(c.due):'';
       request.warranty=pick(c.warranty,['Verification pending','Under warranty','Out of warranty']);
       event(request,'Request received',request.description);data.requests.push(request);id=request.id;
+    } else if(['requestPhoto','requestAction','requestFeedback'].indexOf(c.type)>=0) {
+      var request=get(data.requests,c.id);
+      if(c.type==='requestPhoto') {
+        var photo=serviceUrl(c.url,'photograph');
+        if(!photo)throw Error('Upload a photograph or enter its link.');
+        var photos=request.photos || (request.photos=[]);
+        if(photos.length>=20)throw Error('This ticket already has 20 photographs.');
+        photos.push({url:photo,caption:str(c.caption,160),at:now,by:input.email});
+        event(request,'Photo added',str(c.caption,160));
+      } else if(c.type==='requestAction') {
+        if(request.status==='Closed')throw Error('This ticket is closed.');
+        var actionLog=request.actionLog || (request.actionLog=[]);
+        actionLog.push({action:required(c.action,'action taken'),parts:str(c.parts,2000),by:input.email,at:now});
+        event(request,'Service action logged','');
+      } else {
+        request.rdFeedback={summary:required(c.summary,'technical feedback'),at:now,by:input.email};
+        event(request,'Feedback shared with R&D','');
+      }
+      id=request.id;
     } else if(['requestVisit','requestDiagnosis','requestQuote','requestApproval','requestCompletion'].indexOf(c.type)>=0) {
       var request=get(data.requests,c.id);
       if(request.status==='Closed')throw Error('This service request is closed.');
@@ -102,6 +121,8 @@ function retinaService_(input) {
         request.status='Site visit / inspection';
         event(request,'Site visit scheduled',request.siteVisit.date+' · '+request.siteVisit.engineer);
       } else if(c.type==='requestDiagnosis') {
+        request.failureMode=pick(c.failureMode || 'Diagnosis pending',['Driver','LED / light source','Controls / dimming',
+          'Wiring / connection','Housing / mechanical','Optics / finish','Moisture / ingress','Installation','Other','Diagnosis pending']);
         request.diagnosis={findings:required(c.findings,'diagnosis findings'),faults:str(c.faults,2000),replacements:str(c.replacements,2000),
           url:serviceUrl(c.url,'survey report'),at:now,by:input.email};
         request.warranty=pick(c.warranty,['Verification pending','Under warranty','Out of warranty']);
@@ -147,7 +168,7 @@ function retinaService_(input) {
         throw Error('Use the completion form to record the work and signed customer acceptance.');
       var proposedWarranty=pick(c.warranty,['Verification pending','Under warranty','Out of warranty']);
       if(status==='Under service') serviceApproved(Object.assign({},request,{warranty:proposedWarranty}));
-      Object.assign(request,fields(['assignee','resolution','jobReference','estimateReference','supplier','component'],c));
+      Object.assign(request,fields(['productName','serial','assignee','resolution','jobReference','estimateReference','supplier','component'],c));
       request.status=status;request.warranty=pick(c.warranty,['Verification pending','Under warranty','Out of warranty']);
       request.costCents=cash(c.cost||0);request.rating=c.rating?pick(c.rating,['1','2','3','4','5']):'';
       request.closedAt=status==='Closed'?(request.closedAt||now):'';
