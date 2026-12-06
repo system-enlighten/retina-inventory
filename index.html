@@ -636,6 +636,20 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
     .family-section h3{margin:0 0 8px}
     .family-grid-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
     .family-badge-strip{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
+    .workspace-index-trigger{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer}
+    .workspace-index-trigger:hover{text-decoration:underline;text-underline-offset:3px}
+    .workspace-index-trigger:focus-visible{outline:2px solid #16283a;outline-offset:2px}
+    .rd-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border:1px solid var(--rule);background:#fbf8ef;margin-bottom:14px}
+    .rd-project-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:10px;margin-bottom:14px}
+    .rd-project-card{display:flex;flex-direction:column;gap:8px;padding:14px;border:1px solid var(--rule);background:#fff;cursor:pointer;text-align:left}
+    .rd-project-card:hover{border-color:var(--ink)}
+    .rd-project-card.selected{border-color:var(--ink);border-left:4px solid var(--rust);background:#fbf8ef}
+    .rd-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid var(--rule);background:var(--blue);font:600 11px var(--mono);color:var(--ink)}
+    .rd-chip.confidential{border-color:#9e5f36;background:#f9efe7;color:#7a3e1d}
+    .rd-task-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--soft)}
+    .rd-note-card{padding:9px 12px;border:1px solid var(--soft);background:#fff;margin-bottom:8px}
+    .rd-check-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px;margin:6px 0}
+    .rd-check-list label{display:flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--soft);background:#fff;font-size:12px}
 </style>
 <link rel="stylesheet" href="/production/product-guide.css?v=original-fonts">
 <script defer src="/production/product-guide.js?v=original-fonts"></script>
@@ -980,28 +994,37 @@ function mountRegister(root) {
     return productionLoad;
   }
 
-  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Sales Analysis", "Sales POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "Maintenance & After-Sales", "Bills", "Product Onboarding", "Purchase Orders", "General Purchase Requests", "Product Reliability"];
+  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Sales Analysis", "Sales POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "Maintenance & After-Sales", "Bills", "Product Onboarding", "Purchase Orders", "General Purchase Requests", "Product Reliability", "R&D Projects", "Teams & Access"];
   const manufacturingNavigation = [
-    {page:0,label:"Home"},
-    {page:20,label:"R&D",children:[{page:20,label:"Product Onboarding"},{page:23,label:"Product Reliability"}]},
-    {page:2,label:"BOM / Database"},
-    {page:1,label:"Inventory"},
     {page:7,label:"Workshop",children:[
       {page:7,label:"Workbenches"},
       {page:13,label:"Production Sheets"},
       {page:16,label:"Production Purchases"},
       {page:5,label:"Dispatch Register"}
     ]},
-    {page:6,label:"Settings"},
+    {page:1,label:"Inventory"},
+    {page:2,label:"Database"},
     {page:12,label:"Teams & Tasks"}
   ];
+  const rdNavigation = [
+    {page:24,label:"R&D Projects"},
+    {page:20,label:"Product Onboarding"},
+    {page:23,label:"Product Reliability"},
+    {page:25,label:"Teams & Access"}
+  ];
+  const rdDepartment = {
+    id:"rnd",
+    name:"Research & Development",
+    scope:"Confidential product development, projects & R&D teams",
+    pages:rdNavigation.map(item => item.page)
+  };
   const salesNavigation = [
     {page:10,label:"Sales Analysis",children:[{page:17,label:"CRM"}]},
     {page:11,label:"POS"},{page:8,label:"Estimates"},{page:19,label:"Bills"},{page:9,label:"Invoices"},
     {page:3,label:"Catalogue"},{page:5,label:"Dispatch"},{page:18,label:"Service Management"}
   ];
   const departments = [
-    {id:"manufacturing", name:"Manufacturing Operations", scope:"Workshop, inventory, BOMs and R&D", pages:[...new Set(manufacturingNavigation.flatMap(section => [section.page,...(section.children || []).map(child => child.page)])),3]},
+    {id:"manufacturing", name:"Manufacturing Operations", scope:"Workshop, inventory, BOMs and teams", pages:[...new Set(manufacturingNavigation.flatMap(section => [section.page,...(section.children || []).map(child => child.page)])),3]},
     {id:"marketing", name:"Marketing", scope:"Campaigns and brand materials", pages:[3]},
     {id:"sales", name:"Sales & Distribution", scope:"Billing, distribution and after-sales service", pages:salesNavigation.flatMap(section => [section.page,...(section.children || []).map(child => child.page)])},
     {id:"purchase", name:"Purchase & Supply Chain", scope:"Suppliers, purchasing and receiving", pages:[1,21,22,14,15,16]},
@@ -1010,7 +1033,7 @@ function mountRegister(root) {
     {id:"hr", name:"HR & Team Building", scope:"Recruitment, onboarding and training", pages:[]}
   ];
   let allowedDepartments = null, department = null, directoryOpen = true;
-  let page = 0, selected = db.tables[0]?.id, filter = "All", storageFilter = "";
+  let page = 7, selected = db.tables[0]?.id, filter = "All", storageFilter = "";
   const catalogState = { 0: { query: "", category: "" }, 1: { query: "", category: "" }, 2: { query: "", category: "" }, 3: { query: "", category: "" }, 11: { query: "", category: "" } };
   let capacityView = "configured";
   const attendanceDay = now => now.toLocaleDateString("sv-SE", {timeZone:"Asia/Kolkata"});
@@ -1117,7 +1140,7 @@ function mountRegister(root) {
       catch(error) { form.querySelector(".error").textContent = error.message; }
       finally { button.disabled = false; }
     };
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
   }
 
   // Refined Architectural SVG Symbols (Fixed size, pure stroke, no black fill)
@@ -1861,7 +1884,7 @@ function mountRegister(root) {
     const punches = db.engineerAttendance || [];
     const tasks = (db.productionSheets || []).filter(sheet => sheet.status !== "Dispatched");
     return heading("", "Teams & Tasks", "Manage manufacturing engineers, production assignments, and daily attendance.",
-      canWrite ? btn("+ Add Engineer", "engineer-add", "", "primary") : "") +
+      `<div class="row">${canWrite ? btn("+ Add Engineer", "engineer-add", "", "primary") : ""}${btn("System Settings", "system-settings")}</div>`) +
       attendanceCard(engineers) +
       panel("", "Engineers", engineers.length ? grid(["Name", "Role"], engineers.map(engineer =>
         `<tr><th scope="row">${esc(engineer.name)}</th><td>${esc(engineer.role)}</td></tr>`).join("")) : empty("No engineers added yet.")) +
@@ -1878,10 +1901,9 @@ function mountRegister(root) {
           ${canWrite && engineers.length ? btn("Assign engineer", "engineer-task", sheet.id, "mini") : ""}</td></tr>`).join("")) : empty("No open production tasks."));
   }
 
-  // Tab 01: Assembly Floor & POS
+  // Tab 01: Assembly Floor & Workshop (merged Home + Workshop)
   function manufacturingHome() {
-    return heading("","Production","Released sales orders run oldest first within each priority. Emergency and urgent orders move ahead of standard work.",
-      btn("Open Workshop","page","7")) + productionQueue();
+    return workshop();
   }
 
   function workshop() {
@@ -1915,7 +1937,7 @@ function mountRegister(root) {
         ${current.materialIssue ? btn("Material challan · " + current.materialIssue.ref,"material-challan",current.materialIssue.id,"mini") : ""}` :
         empty("Assign the next ready sheet from Up for Production.") + kotControls(current));
 
-    return heading("", "Workshop", "Assign production sheets to benches and manage active builds.") +
+    return heading("", "Workshop", "Released sales orders run oldest first within each priority. Assign production sheets to benches and manage active builds.") +
       productionQueue() +
       `<div class="split"><div>${panel("", "Workbenches", plan, "plan")}${panel("", "Projects", projectPlan, "plan")}</div>
       ${panel("01C", esc(project?.name || current?.name || "Current Station Check"),
@@ -3258,7 +3280,7 @@ function mountRegister(root) {
     } else {
       body = housingDatabaseTable();
     }
-    return heading("", "BOM / Database", "", headerAction) +
+    return heading("", "Database", "", headerAction) +
       '<nav class="row nomen-view" aria-label="Database views">' + tabs.map(([id,label]) =>
         `<button type="button" class="btn ${bomView === id ? "primary" : ""}" data-action="bom-view" data-id="${id}"
           aria-pressed="${bomView === id}">${label}</button>`).join("") + '</nav>' + body;
@@ -3277,8 +3299,116 @@ function mountRegister(root) {
   const productStages = ["Sample intake","Documentation review","Soft launch","Hard launch","Published"];
   const intakeBomStages = ["Fabrication","Finishing","Assembly","Packing"];
   const productDocuments = ["Supplier datasheet","Photometry (IES/LDT)","LM-80 / TM-30","Test report","Certificate","Product image","Other"];
+  const rdStages = ["Concept", "Prototyping", "Testing & Validation", "Documentation", "Pre-Production", "Completed"];
+  const rdTaskStatuses = ["Todo", "In Progress", "Review", "Done"];
+  const rdDocTypes = ["CAD / STEP", "Circuit / Schematic", "Photometry (IES/LDT)", "Prototype Photo", "Test Report", "Datasheet", "Other"];
+  const rdState = {
+    loaded: false, loading: false, error: "", revision: 0,
+    me: null, isLead: false,
+    projects: [], teams: [], members: [], productIntakes: [], ingredients: [],
+    selectedProjectId: null, projectTab: "overview", stageFilter: "All", query: ""
+  };
+  function resetRdState() {
+    Object.assign(rdState, {
+      loaded: false, loading: false, error: "", revision: 0,
+      me: null, isLead: false,
+      projects: [], teams: [], members: [], productIntakes: [], ingredients: [],
+      selectedProjectId: null, projectTab: "overview", stageFilter: "All", query: ""
+    });
+  }
+  async function loadRdWorkspace() {
+    if (rdState.loading) return;
+    rdState.loading = true;
+    rdState.error = "";
+    render();
+    try {
+      const result = await productionRequest("rdLoad");
+      rdState.revision = result.revision || 0;
+      rdState.me = result.me || null;
+      rdState.isLead = Boolean(result.isLead);
+      rdState.projects = result.projects || [];
+      rdState.teams = result.teams || [];
+      rdState.members = result.members || [];
+      rdState.productIntakes = result.productIntakes || [];
+      rdState.ingredients = result.ingredients || [];
+      if (result.housingData) housingData = result.housingData;
+      if (result.housingDatabase) housingDatabase = result.housingDatabase;
+      if (result.housingBomMaster) housingBomMaster = result.housingBomMaster;
+      if (!loaded && rdState.ingredients.length) db.ingredients = rdState.ingredients;
+      if (!rdState.projects.some(p => p.id === rdState.selectedProjectId)) {
+        rdState.selectedProjectId = rdState.projects[0]?.id || null;
+      }
+      rdState.loaded = true;
+    } catch (error) {
+      if (error.status === 401) {
+        department = null;
+        directoryOpen = true;
+        resetRdState();
+        note(error.message);
+      } else {
+        rdState.error = error.message;
+      }
+    } finally {
+      rdState.loading = false;
+      if (!directoryOpen) render();
+    }
+  }
+  async function saveRdProject(project) {
+    note("Saving R&D project…");
+    const result = await productionRequest("rdSaveProject", { project });
+    rdState.revision = result.revision;
+    const idx = rdState.projects.findIndex(p => p.id === result.project.id);
+    if (idx >= 0) rdState.projects[idx] = result.project;
+    else rdState.projects.push(result.project);
+    rdState.selectedProjectId = result.project.id;
+    render();
+    note("R&D project saved.");
+    return result.project;
+  }
+  function enterRdDepartment(memberInfo) {
+    if (memberInfo) {
+      rdState.me = memberInfo;
+      rdState.isLead = memberInfo.role === "lead";
+    }
+    department = rdDepartment;
+    page = 24;
+    directoryOpen = false;
+    render();
+    loadRdWorkspace();
+  }
   const textArea = (name,label,value = "") => `<label>${esc(label)}<textarea name="${name}" maxlength="2500">${esc(value)}</textarea></label>`;
-  const productById = id => find(db.productIntakes || [],id);
+  const activeIntakes = () => (department?.id === "rnd" ? rdState.productIntakes : db.productIntakes) || [];
+  const productById = id => find(activeIntakes(), id);
+  const canEditIntake = () => Boolean(department?.id === "rnd" || canWrite);
+  async function mutateIntake(id, updater, publishBuilder) {
+    if (department?.id === "rnd") {
+      const list = structuredClone(rdState.productIntakes || []);
+      const existingIdx = id ? list.findIndex(p => p.id === id) : -1;
+      const draft = updater(list, existingIdx >= 0 ? list[existingIdx] : null);
+      const publishedMenuItems = typeof publishBuilder === "function" ? publishBuilder(draft) : [];
+      note("Saving product onboarding…");
+      const res = await productionRequest("rdSaveIntake", { intake: draft, publishedMenuItems });
+      rdState.productIntakes = res.productIntakes || list;
+      if (draft.projectId) {
+        const proj = find(rdState.projects, draft.projectId);
+        if (proj) proj.linkedIntakeIds = [...new Set([...(proj.linkedIntakeIds || []), draft.id])];
+      }
+      render();
+      note("Product onboarding saved.");
+      return draft;
+    }
+    let updatedRecord = null;
+    await update(data => {
+      data.productIntakes ||= [];
+      const existing = id ? find(data.productIntakes, id) : null;
+      updatedRecord = updater(data.productIntakes, existing, data);
+      if (typeof publishBuilder === "function") {
+        const items = publishBuilder(updatedRecord, data);
+        for (const item of items) data.menu.push(item);
+      }
+    });
+    return updatedRecord;
+  }
   const productUrl = value => {
     if (!value) return "";
     const url = new URL(value);
@@ -3329,37 +3459,232 @@ function mountRegister(root) {
       panel("","Technical feedback",feedback ? grid(["Ticket","Product","Failure mode","Feedback"],feedback) : empty("No technical notes yet."));
   }
 
+  function rdTeamName(id) { return find(rdState.teams, id)?.name || id; }
+  function rdMemberLabel(id) {
+    const m = find(rdState.members, id);
+    return m ? `${m.name} (${m.memberId})` : id;
+  }
+  function rdProjectCollaborators(project) {
+    const teamSet = new Set(project?.teamIds || []);
+    const directSet = new Set(project?.memberIds || []);
+    return (rdState.members || []).filter(m =>
+      directSet.has(m.id) || (m.teamIds || []).some(tid => teamSet.has(tid)));
+  }
+
+  function rdProjectsPage() {
+    const allVisible = rdState.projects || [];
+    const q = rdState.query.trim().toLowerCase();
+    const filtered = allVisible.filter(p =>
+      (rdState.stageFilter === "All" || p.stage === rdState.stageFilter) &&
+      (!q || [p.code, p.name, p.family, p.applicationCode, p.summary].some(v => String(v || "").toLowerCase().includes(q)))
+    );
+    const active = find(filtered, rdState.selectedProjectId) || find(allVisible, rdState.selectedProjectId) || filtered[0] || allVisible[0] || null;
+    if (active && rdState.selectedProjectId !== active.id) rdState.selectedProjectId = active.id;
+    const totalTasks = allVisible.reduce((sum, p) => sum + (p.tasks || []).length, 0);
+    const openTasks = allVisible.reduce((sum, p) => sum + (p.tasks || []).filter(t => t.status !== "Done").length, 0);
+    const myTeams = (rdState.me?.teamIds || []).map(rdTeamName).filter(Boolean);
+    const stagePills = ["All", ...rdStages].map(s =>
+      `<button type="button" class="btn mini ${rdState.stageFilter === s ? "primary" : ""}" data-action="rd-stage-filter" data-id="${esc(s)}">${esc(s)}</button>`).join("");
+
+    const cards = filtered.length ? `<div class="rd-project-grid">${filtered.map(p => {
+      const done = (p.tasks || []).filter(t => t.status === "Done").length;
+      const total = (p.tasks || []).length;
+      const teamChips = (p.teamIds || []).map(tid => `<span class="rd-chip">${esc(rdTeamName(tid))}</span>`).join("");
+      return `<button type="button" class="rd-project-card ${active?.id === p.id ? "selected" : ""}" data-action="rd-project-select" data-id="${esc(p.id)}">
+        <div class="row between"><span class="rd-chip confidential">${esc(p.code)}</span><span class="rd-chip">${esc(p.stage)}</span></div>
+        <strong>${esc(p.name)}</strong>
+        <small>${esc([p.applicationCode, p.family].filter(Boolean).join(" · ") || "No application/family linked yet")}</small>
+        <div class="family-badge-strip">${teamChips || '<span class="muted">No team assigned</span>'}</div>
+        <small>${total ? `${done}/${total} tasks done` : "No tasks yet"} · ${(p.bomItems || []).length} BOM items</small>
+      </button>`;
+    }).join("")}</div>` : empty(allVisible.length ? "No R&D projects match your filter." : "No R&D projects assigned to your team yet.");
+
+    let workspacePanel = "";
+    if (active) {
+      const p = active;
+      const collabs = rdProjectCollaborators(p);
+      const linkedIntakes = (rdState.productIntakes || []).filter(item =>
+        item.projectId === p.id || (p.linkedIntakeIds || []).includes(item.id));
+      const pTabs = [
+        ["overview", "Overview & Specs"],
+        ["tasks", `Tasks (${(p.tasks || []).length})`],
+        ["bom", `BOM & Parts (${(p.bomItems || []).length})`],
+        ["files", `Files & CAD (${(p.documents || []).length})`],
+        ["notes", `Notes (${(p.notes || []).length})`],
+        ["onboarding", `Product Onboarding (${linkedIntakes.length})`]
+      ];
+      let tabBody = "";
+      if (rdState.projectTab === "tasks") {
+        const taskRows = (p.tasks || []).map(t => `<div class="rd-task-row">
+          <div><strong>${esc(t.title)}</strong><br><small>${esc([t.assigneeMemberId ? rdMemberLabel(t.assigneeMemberId) : "Unassigned", t.dueDate ? "Due " + t.dueDate : ""].filter(Boolean).join(" · "))}</small></div>
+          <span class="rd-chip">${esc(t.status)}</span>
+          <select class="rd-task-status-select" data-proj="${esc(p.id)}" data-task="${esc(t.id)}" aria-label="Task status">
+            ${rdTaskStatuses.map(st => `<option value="${esc(st)}" ${t.status === st ? "selected" : ""}>${esc(st)}</option>`).join("")}
+          </select>
+          ${btn("Remove", "rd-task-remove", p.id + ":" + t.id, "mini")}
+        </div>`).join("");
+        tabBody = `<div class="row between" style="margin-bottom:8px"><strong>Prototype Tasks & Milestones</strong>${btn("+ Add Task", "rd-task-add", p.id, "primary")}</div>` +
+          (taskRows || empty("No prototype tasks recorded yet."));
+      } else if (rdState.projectTab === "bom") {
+        const bomRows = (p.bomItems || []).map((b, i) => `<tr><td>${i + 1}</td><th scope="row">${esc(b.sku || "CUSTOM")}</th>
+          <td>${esc(b.description)}</td><td>${esc(b.qty)}</td><td>${esc(b.unit)}</td><td>${esc(b.stage || "Assembly")}</td>
+          <td>${esc(b.notes || "")}</td><td>${btn("Remove", "rd-bom-remove", p.id + ":" + i, "mini")}</td></tr>`).join("");
+        tabBody = `<div class="row between" style="margin-bottom:8px"><strong>Development Bill of Materials</strong>${btn("+ Add Component", "rd-bom-add", p.id, "primary")}</div>` +
+          (bomRows ? grid(["#", "SKU", "Description", "Qty", "Unit", "Stage", "Notes", ""], bomRows) : empty("No BOM components added to this R&D project yet."));
+      } else if (rdState.projectTab === "files") {
+        const docRows = (p.documents || []).map(d => `<tr><th scope="row">${esc(d.type)}</th>
+          <td><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.name)}</a></td>
+          <td>${esc(d.addedBy || "")}</td><td>${esc((d.createdAt || "").slice(0, 10))}</td>
+          <td>${btn("Remove", "rd-doc-remove", p.id + ":" + d.id, "mini")}</td></tr>`).join("");
+        tabBody = `<div class="row between" style="margin-bottom:8px"><strong>CAD, Schematics & Test Reports</strong>${btn("+ Upload / Attach File", "rd-doc-add", p.id, "primary")}</div>` +
+          (docRows ? grid(["Type", "Document", "Added By", "Date", ""], docRows) : empty("No files or CAD drawings attached yet."));
+      } else if (rdState.projectTab === "notes") {
+        const noteRows = (p.notes || []).slice().reverse().map(n => `<div class="rd-note-card">
+          <div class="row between"><small><b>${esc(n.authorName || n.authorId)}</b> · ${esc((n.createdAt || "").slice(0, 16).replace("T", " "))}</small>
+          ${(rdState.isLead || n.authorId === rdState.me?.memberId) ? btn("Delete", "rd-note-remove", p.id + ":" + n.id, "mini") : ""}</div>
+          <p class="intake-description" style="margin:6px 0 0">${esc(n.text)}</p>
+        </div>`).join("");
+        tabBody = `<div class="row between" style="margin-bottom:8px"><strong>Engineering Log & Team Notes</strong>${btn("+ Add Note", "rd-note-add", p.id, "primary")}</div>` +
+          (noteRows || empty("No engineering notes recorded yet."));
+      } else if (rdState.projectTab === "onboarding") {
+        const oRows = linkedIntakes.map(item => `<tr><td>${esc([item.applicationCode, item.application].filter(Boolean).join(" · ") || "—")}</td>
+          <td><b>${esc(item.name)}</b><small>${esc(item.code || "")}</small></td>
+          <td>${esc(item.stage)}</td><td>${(item.variants || []).length}</td>
+          <td>${btn("Open Onboarding", "intake-open", item.id, "mini")}</td></tr>`).join("");
+        tabBody = `<div class="row between" style="margin-bottom:8px"><strong>Linked Product Onboarding Samples</strong>${btn("+ Start Product Onboarding", "rd-project-new-intake", p.id, "primary")}</div>` +
+          (oRows ? grid(["Application", "Product", "Launch Stage", "Variants", ""], oRows) : empty("No Product Onboarding samples linked to this project yet."));
+      } else {
+        tabBody = `<div class="split">
+          <div>
+            <h3>Project Brief</h3>
+            <p class="intake-description">${esc(p.summary || "No project brief added yet.")}</p>
+            <h3>Target Technical Specifications</h3>
+            <p class="intake-description">${esc(p.specs || "No target specs recorded yet.")}</p>
+          </div>
+          <div>
+            <h3>Confidential Scope & Collaborating Teams</h3>
+            <p><small>Only R&amp;D Leads and the teams/members below can view this project.</small></p>
+            <div class="family-badge-strip">${(p.teamIds || []).length ? (p.teamIds || []).map(tid => `<span class="rd-chip">${esc(rdTeamName(tid))}</span>`).join("") : '<span class="muted">No teams assigned</span>'}</div>
+            <h3 style="margin-top:12px">Accessible Members (${collabs.length})</h3>
+            <div class="family-badge-strip">${collabs.length ? collabs.map(m => `<span class="rd-chip">${esc(m.name)} · ${esc(m.memberId)}</span>`).join("") : '<span class="muted">Leads only</span>'}</div>
+          </div>
+        </div>`;
+      }
+      workspacePanel = panel(p.code, `${esc(p.name)} · ${esc(p.stage)}`,
+        `<div class="row between" style="margin-bottom:10px">
+          <div class="row">${pTabs.map(([id, label]) =>
+            `<button type="button" class="btn mini ${rdState.projectTab === id ? "primary" : ""}" data-action="rd-project-tab" data-id="${id}">${esc(label)}</button>`).join("")}</div>
+          <div class="row">
+            <select class="rd-project-stage-select" data-proj="${esc(p.id)}" aria-label="Project development stage">
+              ${rdStages.map(st => `<option value="${esc(st)}" ${p.stage === st ? "selected" : ""}>${esc(st)}</option>`).join("")}
+            </select>
+            ${rdState.isLead ? btn("Edit Project & Access", "rd-project-edit", p.id, "mini") + btn("Delete", "rd-project-delete", p.id, "mini") : ""}
+          </div>
+        </div>` + tabBody);
+    }
+
+    return heading("", "R&D Projects", "Confidential new product development. Each project is hidden from other project teams.",
+      `<div class="row">
+        ${rdState.isLead ? btn("+ New R&D Project", "rd-project-edit", "", "primary") : ""}
+        ${btn("Refresh", "rd-reload")}
+        ${btn("Lock & Exit R&D", "rd-logout")}
+      </div>`) +
+      `<div class="rd-banner">
+        <div><strong>${esc(rdState.me?.name || "R&D User")}</strong> · <span class="rd-chip confidential">${esc(rdState.me?.memberId || "")}</span>
+        <span class="rd-chip">${rdState.isLead ? "R&D Lead (Full Access)" : "Team-Scoped Access"}</span></div>
+        <div class="row">${myTeams.length ? myTeams.map(t => `<span class="rd-chip">${esc(t)}</span>`).join("") : '<small class="muted">No team badges</small>'}</div>
+      </div>` +
+      stats([
+        ["Visible R&D Projects", allVisible.length],
+        ["Active Prototypes", allVisible.filter(p => !["Completed"].includes(p.stage)).length],
+        ["Open Tasks", `${openTasks} / ${totalTasks}`],
+        ["Accessible Teams", (rdState.teams || []).length]
+      ]) +
+      panel("", "Confidential Project Directory",
+        `<div class="row between" style="margin-bottom:10px">
+          <div class="row">${stagePills}</div>
+          <input id="rd-project-search" type="search" value="${esc(rdState.query)}" placeholder="Search project code or name…" style="max-width:260px">
+        </div>` + cards) +
+      workspacePanel;
+  }
+
+  function rdTeamsPage() {
+    const teams = rdState.teams || [];
+    const members = rdState.members || [];
+    const projects = rdState.projects || [];
+    if (!rdState.isLead) {
+      const teamRows = teams.map(t => `<tr><th scope="row">${esc(t.name)}</th><td>${esc(t.focus || "—")}</td>
+        <td>${(t.memberIds || []).map(id => esc(rdMemberLabel(id))).join("<br>") || "—"}</td></tr>`).join("");
+      return heading("", "Teams & Access", "Your R&D identity and collaborating teams.", btn("Lock & Exit R&D", "rd-logout")) +
+        panel("", "My R&D Credentials", `<p><b>ID:</b> ${esc(rdState.me?.memberId || "")} · <b>Name:</b> ${esc(rdState.me?.name || "")} · <b>Access:</b> Team Member (isolated by assigned project &amp; team)</p>`) +
+        panel("", "My & Shared Project Teams", teamRows ? grid(["Team", "Focus", "Teammates"], teamRows) : empty("You are not assigned to any teams yet."));
+    }
+    const teamRows = teams.map(t => {
+      const teamMembers = members.filter(m => (m.teamIds || []).includes(t.id) || (t.memberIds || []).includes(m.id));
+      const teamProjects = projects.filter(p => (p.teamIds || []).includes(t.id));
+      return `<tr><th scope="row">${esc(t.name)}<br><small>${esc(t.focus || "")}</small></th>
+        <td>${teamMembers.map(m => `<span class="rd-chip">${esc(m.name)} (${esc(m.memberId)})</span>`).join(" ") || "—"}</td>
+        <td>${teamProjects.map(p => `<span class="rd-chip confidential">${esc(p.code)}</span>`).join(" ") || "—"}</td>
+        <td>${btn("Edit Team", "rd-team-edit", t.id, "mini")} ${btn("Delete", "rd-team-delete", t.id, "mini")}</td></tr>`;
+    }).join("");
+    const memberRows = members.map(m => `<tr><th scope="row">${esc(m.memberId)}</th><td>${esc(m.name)}</td>
+      <td>${m.role === "lead" ? "R&D Lead" : "Engineer / Member"}</td>
+      <td>${(m.teamIds || []).map(tid => `<span class="rd-chip">${esc(rdTeamName(tid))}</span>`).join(" ") || "—"}</td>
+      <td>${m.active !== false ? "Active" : "Suspended"}</td>
+      <td>${btn("Edit / Password", "rd-member-edit", m.id, "mini")}</td></tr>`).join("");
+    const matrixRows = projects.map(p => {
+      const collabs = rdProjectCollaborators(p);
+      return `<tr><th scope="row">${esc(p.code)} · ${esc(p.name)}</th><td>${esc(p.stage)}</td>
+        <td>${(p.teamIds || []).map(tid => `<span class="rd-chip">${esc(rdTeamName(tid))}</span>`).join(" ") || "Leads only"}</td>
+        <td>${collabs.map(m => esc(m.name + " (" + m.memberId + ")")).join(", ") || "Leads only"}</td></tr>`;
+    }).join("");
+    return heading("", "Teams & Access", "Create R&D teams, issue Member IDs & Passwords, and isolate projects across teams.",
+      `<div class="row">
+        ${btn("+ Create Team", "rd-team-edit", "", "primary")}
+        ${btn("+ Add R&D Member", "rd-member-edit", "", "primary")}
+        ${btn("Lock & Exit R&D", "rd-logout")}
+      </div>`) +
+      panel("", "R&D Teams", teamRows ? grid(["Team & Focus", "Assigned Members", "Assigned Projects", ""], teamRows) : empty("No R&D teams created yet. Create teams so groups can collaborate on shared or separate projects.")) +
+      panel("", "R&D Member Credentials", memberRows ? grid(["Member ID", "Name", "Role", "Teams", "Status", ""], memberRows) : empty("No vault R&D members added yet.")) +
+      panel("", "Project Visibility & Isolation Matrix", matrixRows ? grid(["Project", "Stage", "Authorized Teams", "Authorized Members"], matrixRows) : empty("No R&D projects created yet."));
+  }
+
   function productIntakePage() {
-    const products = db.productIntakes || [];
-    const rows = products.map(product => `<tr><td>${esc([product.applicationCode,product.application].filter(Boolean).join(" · ") || "—")}</td>
-      <td>${esc(product.family || "—")}</td><td><b>${esc(product.name)}</b><small>${esc(product.code || product.supplierModel || "")}</small></td>
+    const products = activeIntakes();
+    const rows = products.map(product => {
+      const proj = product.projectId ? find(rdState.projects || [], product.projectId) : null;
+      return `<tr><td>${esc([product.applicationCode,product.application].filter(Boolean).join(" · ") || "—")}</td>
+      <td>${proj ? `<span class="rd-chip confidential">${esc(proj.code)}</span> ${esc(proj.name)}` : esc(product.family || "—")}</td>
+      <td><b>${esc(product.name)}</b><small>${esc(product.code || product.supplierModel || "")}</small></td>
       <td>${product.variants.length}</td><td>${esc(product.stage)}</td>
-      <td>${btn("Open product","intake-open",product.id,"mini")}</td></tr>`).join("");
+      <td>${btn("Open product","intake-open",product.id,"mini")}</td></tr>`;
+    }).join("");
     return heading("","Product Onboarding","Capture supplier samples and develop them into catalogue-ready products.",
-      canWrite ? btn("+ Add Sample","intake-edit","","primary") : "") +
-      (rows ? grid(["Application / code","Family","Product","Variants","Launch stage",""],rows) : empty("No supplier samples have been recorded."));
+      `<div class="row">${canEditIntake() ? btn("+ Add Sample","intake-edit","","primary") : ""}${department?.id === "rnd" ? btn("Lock & Exit R&D", "rd-logout") : ""}</div>`) +
+      (rows ? grid(["Application / code", department?.id === "rnd" ? "R&D Project / Family" : "Family","Product","Variants","Launch stage",""],rows) : empty("No supplier samples have been recorded."));
   }
 
   function productSheetMarkup(product, internal = false) {
+    const canEdit = canEditIntake();
     const photos = product.image ? `<img class="intake-image" src="${esc(product.image)}" alt="${esc(product.name)}">` : "";
     const variants = product.variants.map(v => `<tr><th scope="row">${esc(v.sku)}</th><td>${esc(v.name)}</td>
       <td>${esc(v.power || "")}</td><td>${esc(v.lumens || "")}</td><td>${esc(v.cct || "")}</td><td>${esc(v.beam || "")}</td><td>${v.configuration ?
       esc([v.configuration.housing.replace("Housing-","D."),v.configuration.variant,"LED "+v.configuration.led,"Driver "+v.configuration.driver].join(" · ")) : "—"}</td>
-      ${internal && canWrite ? `<td>${btn("Edit","intake-variant",product.id+":"+v.id,"mini") + btn("Match assembly","intake-configure",product.id+":"+v.id,"mini")}</td>` : ""}</tr>`).join("");
+      ${internal && canEdit ? `<td>${btn("Edit","intake-variant",product.id+":"+v.id,"mini") + btn("Match assembly","intake-configure",product.id+":"+v.id,"mini")}</td>` : ""}</tr>`).join("");
     const accessories = product.accessories.map(a => `<tr><th scope="row">${esc(a.sku)}</th><td>${esc(a.name)}</td>
       <td>${esc(a.spec || "")}</td></tr>`).join("");
     const documents = product.documents.map((d,index) => internal || d.customerVisible ?
       `<li>${esc(d.type)} · <a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.name)}</a>
-      ${internal && canWrite && product.stage !== "Published" ? btn("Remove","intake-remove",product.id+":documents:"+index,"mini") : ""}</li>` : "").join("");
+      ${internal && canEdit && product.stage !== "Published" ? btn("Remove","intake-remove",product.id+":documents:"+index,"mini") : ""}</li>` : "").join("");
     const parts = (product.bom || []).map((part,i) => `<tr><td>${i+1}</td><td>${esc(part.dimension)}</td><td>${esc(part.description)}</td>
       <td>${esc(part.sku)}</td><td>${part.qty}</td><td>${esc(part.unit)}</td><td>${esc(part.tag)}</td>
-      <td>${esc(part.stage || "Assembly")}</td><td>${internal && canWrite && product.stage !== "Published" ?
+      <td>${esc(part.stage || "Assembly")}</td><td>${internal && canEdit && product.stage !== "Published" ?
         btn("Edit","intake-part",product.id+":"+i,"mini") + btn("Remove","intake-remove",product.id+":bom:"+i,"mini") : ""}</td></tr>`).join("");
     return `<div class="intake-product"><div>${photos}<p><b>${esc(product.family || "")}</b> · ${esc(product.code || "")}</p>
       <p>${esc([product.application,product.category].filter(Boolean).join(" / "))}</p>
       <p class="intake-description">${esc(product.description || "")}</p>
       <p class="intake-description">${esc(product.specifications || "")}</p></div></div>` +
-      (variants ? "<h3>Variants</h3>" + grid(["SKU","Variant","Power","Lumens","CCT","Beam","Assembly",...(internal && canWrite ? [""] : [])],variants) : "") +
+      (variants ? "<h3>Variants</h3>" + grid(["SKU","Variant","Power","Lumens","CCT","Beam","Assembly",...(internal && canEdit ? [""] : [])],variants) : "") +
       (accessories ? "<h3>Accessories</h3>" + grid(["SKU","Accessory","Specifications"],accessories) : "") +
       (internal && parts ? "<h3>Bill of Materials</h3>" + grid(["S#","Dimension","Description","SKU","Quantity","Unit","#Tag","Stage",""],parts) : "") +
       (documents ? "<h3>Documents</h3><ul>" + documents + "</ul>" : "");
@@ -3422,7 +3747,7 @@ function mountRegister(root) {
 
   // Tab 04: Official 66-Page Architectural Catalogue (Native HTML Publication)
   function catalogue() {
-    return (department.id === "manufacturing" ? heading("","Catalogue","",btn("Back to BOM / Database","page","2")) : "") +
+    return (department.id === "manufacturing" ? heading("","Catalogue","",btn("Back to Database","page","2")) : "") +
       publishedFamilies() + "<retina-product-guide></retina-product-guide>";
   }
 
@@ -4362,7 +4687,7 @@ function mountRegister(root) {
     if (!allowedDepartments.length) return `<h1>Departments</h1><p>Your account has no department assigned.</p>`;
 
     return `<section class="department-directory">
-      <header><span>RETINA / WORKSPACE INDEX</span><h1>Choose a department</h1><p>Open the workspace you want to work in.</p></header>
+      <header><span>RETINA / <button type="button" class="workspace-index-trigger" data-action="rd-entry" title="R&amp;D Workspace">WORKSPACE INDEX</button></span><h1>Choose a department</h1><p>Open the workspace you want to work in.</p></header>
       <div class="department-grid">
         ${allowedDepartments.map((item, index) => `<button type="button" class="department-card" data-action="department-select" data-id="${item.id}">
           <span class="department-number">${String(index+1).padStart(2,"0")} / ${item.id.toUpperCase()}</span>
@@ -4388,7 +4713,9 @@ function mountRegister(root) {
     const navButton = (entry,label = entry.label,child = false,active = entry.page === page) =>
       `<button type="button" class="tab${child ? " manufacturing-subtab" : ""}" data-action="page" data-id="${entry.page}"
         ${active ? 'aria-current="page"' : ""}>${esc(label)}</button>`;
-    const groupedNav = department?.id === "manufacturing" ? manufacturingNavigation : department?.id === "sales" ? salesNavigation : null;
+    const groupedNav = department?.id === "manufacturing" ? manufacturingNavigation
+      : department?.id === "rnd" ? rdNavigation
+      : department?.id === "sales" ? salesNavigation : null;
     $("nav").innerHTML = groupedNav ? groupedNav.map(section => {
       const active = section.page === page || section.children?.some(child => child.page === page);
       if (!section.children) return navButton(section,section.label,false,active || department.id === "manufacturing" && section.page === 2 && page === 3);
@@ -4418,16 +4745,28 @@ function mountRegister(root) {
       screen.innerHTML = service.view();
       return;
     }
-    const requiresRegister = page !== 3 && page !== 4;
-    screen.innerHTML = department.id === "manufacturing" || (department.id === "sales" && [8,9,10,11,17].includes(page)) ? "" : heading("", department.name, department.scope);
+    const requiresRegister = page !== 3 && page !== 4 && department.id !== "rnd";
+    screen.innerHTML = (department.id === "manufacturing" || department.id === "rnd") || (department.id === "sales" && [8,9,10,11,17].includes(page)) ? "" : heading("", department.name, department.scope);
     if (!loaded && requiresRegister) {
       screen.insertAdjacentHTML("beforeend", productionLoad
         ? loadingMessage("Loading production register…")
         : panel("Production", "Connect to the production register to continue.", `<p>${btn("Retry connection","reload-production")}</p>`));
       return;
     }
+    if (department.id === "rnd") {
+      if (rdState.loading && !rdState.loaded) {
+        screen.insertAdjacentHTML("beforeend", loadingMessage("Loading confidential R&D workspace…"));
+        return;
+      }
+      if (rdState.error && !rdState.loaded) {
+        screen.insertAdjacentHTML("beforeend", panel("R&D Vault", "Unable to open R&D workspace.", `<p class="error">${esc(rdState.error)}</p><p>${btn("Retry", "rd-reload", "", "primary")} ${btn("Lock & exit R&D", "rd-logout")}</p>`));
+        return;
+      }
+    }
     if(page === 0) screen.insertAdjacentHTML("beforeend", manufacturingHome());
     else if(page === 7) screen.insertAdjacentHTML("beforeend", workshop());
+    else if(page === 24) screen.insertAdjacentHTML("beforeend", rdProjectsPage());
+    else if(page === 25) screen.insertAdjacentHTML("beforeend", rdTeamsPage());
     else if(page === 1) screen.insertAdjacentHTML("beforeend", inventory());
     else if(page === 2) screen.insertAdjacentHTML("beforeend", recipes());
     else if(page === 3) screen.insertAdjacentHTML("beforeend", catalogue());
@@ -5481,10 +5820,10 @@ function mountRegister(root) {
       const benches = openStations(db);
       const pending = sheet.pending || [];
       const next = nextReadySheet(db);
-      const canAssign = page !== 0 && canWrite && sheet.id === next?.id && benches.length;
+      const canAssign = canWrite && sheet.id === next?.id && benches.length;
       const order = salesOrderDetails(db,sheet);
       const materials = sheetMaterialCheck(db,sheet);
-      const canDraftPurchase = page !== 0 && canWrite && ["Draft","Assigned"].includes(sheet.status) && materials.some(row => row.short > 0);
+      const canDraftPurchase = canWrite && ["Draft","Assigned"].includes(sheet.status) && materials.some(row => row.short > 0);
       const rows = sheet.lines.map(line => `<tr><td>${esc(line.code || line.name)}<br>${sourceLocation(line)}</td><td>${cutLength(line)}</td><td>${esc(line.count)}</td><td>${esc(line.bomRevision || "—")}</td>
         <td>${Object.entries(line.recipe || {}).map(([sku,qty]) => `${esc(sku)} × ${esc(qty * line.count)}`).join("<br>")}</td></tr>`).join("");
       modal(sheet.ref + " · " + sheet.name, `<p>${esc(order.ref)} · ${esc(order.route)} · ${esc(order.priority)}</p><p>${esc(sheet.status)}${sheet.bench ? " · " + esc(sheet.bench) : ""}</p>` +
@@ -5498,8 +5837,8 @@ function mountRegister(root) {
         (pending.length ? "<h3>SKUs awaiting a unique product with an approved BOM</h3><ul>" +
           pending.map(item => `<li>${esc(item.sku)} × ${esc(item.count)} · ${cutLength(item)} · ${sourceLocation(item)}</li>`).join("") + "</ul>" +
           (canWrite ? btn("Match products again","production-sheet-match",id) : "") : "") +
-        (sheet.status === "Draft" && page === 0 ? btn("Open Production Sheets","workshop-production-sheets","","primary") : "") +
-        (page !== 0 && sheet.status === "Draft" && sheet.lines.length && !pending.length && canWrite ?
+        (sheet.status === "Draft" && page === 7 ? btn("Open Production Sheets","workshop-production-sheets","","mini") : "") +
+        (sheet.status === "Draft" && sheet.lines.length && !pending.length && canWrite ?
           productionReviewPending(db,sheet) ? empty("Finalize the technical mapping in Production Sheets first.") : canDraftPurchase ? empty("Resolve material shortages before assigning a workbench.") : sheet.id !== next?.id ? empty("Assign the earlier ready sheet in the queue first.") : benches.length ? options("bench","Send to workbench",benches.map(bench => [bench.id, stationLabel(db, bench)]),benches[0].id)
             : empty("Create or free a workbench before sending this sheet.") : ""),
         canAssign ? form => update(data => {
@@ -5732,16 +6071,16 @@ function mountRegister(root) {
       root.querySelector(".department-switch")?.focus();
     },
     page: id => {
-      const next = Number(id);
+      const next = Number(id) === 0 ? 7 : Number(id);
       if (!department?.pages.includes(next)) return;
       if (page === 15 && next !== 15) clearSupplierMaster();
       page = next;
       if (next === 23) loadProductReliability();
-      if (next === 0 && !isProject(find(db.tables,selected) || {})) selected = db.tables.find(isProject)?.id;
+      if (department.id === "rnd" && (next === 24 || next === 25) && !rdState.loaded) loadRdWorkspace();
       if (next === 7 && !db.tables.some(row => row.id === selected && !isProject(row))) {
         selected = db.tables.find(row => !isProject(row))?.id;
       }
-      if (!loaded && next !== 4) loadProduction().catch(error => note(error.message));
+      if (!loaded && next !== 4 && department.id !== "rnd") loadProduction().catch(error => note(error.message));
       const toggle = $("section-toggle");
       const compact = toggle.getClientRects().length > 0;
       toggle.setAttribute("aria-expanded", "false");
@@ -6143,11 +6482,12 @@ function mountRegister(root) {
           if (selected.length !== 1) throw Error("Choose a unique housing SKU from the list.");
           return () => configureHousing(selected[0],null,async ({configuration}) => {
             try {
-              await update(data => {
-                const current = find(data.productIntakes,id);
+              await mutateIntake(id, products => {
+                const current = find(products,id);
                 const target = find(current?.variants || [],variantId);
                 if (!target || current.stage === "Published") throw Error("This variant is unavailable.");
                 target.configuration = configuration;
+                return current;
               });
               actions["intake-open"](id);
             } catch(error) { note(error.message); }
@@ -6159,35 +6499,40 @@ function mountRegister(root) {
       if (!product) return;
       const draft = product.stage !== "Published";
       const next = nextIntakeStage(product);
-      const controls = canWrite && draft ? [
+      const canPublish = next !== "Published" || department?.id !== "rnd" || rdState.isLead || canSeed;
+      const controls = canEditIntake() && draft ? [
         btn("Edit product","intake-edit",id),btn("+ Variant","intake-variant",id+":"),
         btn("+ Accessory","intake-accessory",id),btn("+ BOM part","intake-part",id),
-        btn("+ Document","intake-document",id),next ? btn(next === "Published" ? "Publish to catalogue" : "Move to " + next,"intake-stage",id,"primary") : ""
+        btn("+ Document","intake-document",id),next && canPublish ? btn(next === "Published" ? "Publish to catalogue" : "Move to " + next,"intake-stage",id,"primary") : ""
       ].join(" ") : "";
       modal(product.name,`<p>${esc(product.stage)} · ${esc(product.supplier || "")} ${esc(product.supplierModel || "")}</p>
         <div class="row">${controls}${btn("Download datasheet","intake-sheet",id)}
         ${product.stage === "Published" ? btn("Export website data","intake-website",id) : ""}</div>` + productSheetMarkup(product,true));
       $("dialog").classList.add("estimate-editor");
     },
-    "intake-edit": id => {
+    "intake-edit": rawId => {
+      const prefillProj = String(rawId || "").startsWith("proj:") ? String(rawId).slice(5) : "";
+      const id = prefillProj ? "" : rawId;
       const product = productById(id);
       const code = id || uid();
+      const rdProjects = department?.id === "rnd" ? (rdState.projects || []) : [];
+      const rdProjPrefill = prefillProj ? find(rdProjects, prefillProj) : null;
       modal(product ? "Edit Product" : "Add Supplier Sample",
-        input("name","Product / sample name",product?.name) +
-        `<label>Enlighten Application Database code<input name="applicationCode" list="application-codes" value="${esc(product?.applicationCode || "")}" placeholder="Search code or application" maxlength="120"></label>
+        input("name","Product / sample name",product?.name || (rdProjPrefill ? rdProjPrefill.name + " Sample" : "")) +
+        (department?.id === "rnd" ? options("projectId", "Confidential R&D Project", [["", "General R&D (unlinked)"], ...rdProjects.map(p => [p.id, `${p.code} · ${p.name}`])], product?.projectId || prefillProj) : "") +
+        `<label>Enlighten Application Database code<input name="applicationCode" list="application-codes" value="${esc(product?.applicationCode || rdProjPrefill?.applicationCode || "")}" placeholder="Search code or application" maxlength="120"></label>
         <datalist id="application-codes">${applicationEntries().map(row => `<option value="${esc(row.code)}">${esc([row.application,row.category].filter(Boolean).join(" · "))}</option>`).join("")}</datalist>` +
         `<div class="fields">${input("supplier","Supplier",product?.supplier || "","text","maxlength=120")}
         ${input("supplierModel","Supplier model / sample reference",product?.supplierModel || "","text","maxlength=120")}
         ${input("application","Application",product?.application || "","text","maxlength=120")}
         ${input("category","Application category",product?.category || "","text","maxlength=120")}
-        ${input("family","Retina family",product?.family || "","text","maxlength=120")}
+        ${input("family","Retina family",product?.family || rdProjPrefill?.family || "","text","maxlength=120")}
         ${input("code","Retina product code",product?.code || "","text","maxlength=120")}</div>` +
         input("image","Product image URL",product?.image || "","url","maxlength=2048") +
-        textArea("description","Product description",product?.description) +
-        textArea("specifications","Technical specifications",product?.specifications),
+        textArea("description","Product description",product?.description || rdProjPrefill?.summary || "") +
+        textArea("specifications","Technical specifications",product?.specifications || rdProjPrefill?.specs || ""),
         async form => {
-          await update(data => {
-            const products = data.productIntakes ||= [];
+          await mutateIntake(id, products => {
             const existing = find(products,id);
             if (existing?.stage === "Published") throw Error("Published products require a new review before changes.");
             const productCode = read(form,"code").toUpperCase();
@@ -6198,10 +6543,12 @@ function mountRegister(root) {
             if (applicationCode && !entry) throw Error("Select a code from the Application Database.");
             fields.application ||= entry?.application || "";
             fields.category ||= entry?.category || "";
+            const projectId = department?.id === "rnd" ? read(form,"projectId") : (existing?.projectId || "");
             const record = {id:code,stage:"Sample intake",variants:[],bom:[],accessories:[],documents:[],...existing,...fields,
-              code:productCode,applicationCode,image:productUrl(read(form,"image"))};
+              projectId,code:productCode,applicationCode,image:productUrl(read(form,"image"))};
             if (existing) Object.assign(existing,record);
             else products.push(record);
+            return existing || record;
           });
           return reopenIntake(code);
         });
@@ -6217,28 +6564,30 @@ function mountRegister(root) {
         options("unit","Sales unit",[["pcs","Pieces"],["m","Metres"]],variant?.unit || "pcs") +
         ["power","lumens","cct","beam"].map(k => input(k,({power:"Power",lumens:"Lumen output",cct:"CCT",beam:"Beam angle"})[k],variant?.[k] || "","text","maxlength=80")).join(""),
         async form => {
-          await update(data => {
-            const current = find(data.productIntakes,id);
+          await mutateIntake(id, products => {
+            const current = find(products,id);
             if (current.stage === "Published") throw Error("Published variants are locked.");
             const sku = required(form,"sku").toUpperCase();
-            if (data.productIntakes.some(p => p.variants.some(v => v.id !== variantId && v.sku === sku))) throw Error("That variant SKU already exists.");
+            if (products.some(p => p.variants.some(v => v.id !== variantId && v.sku === sku))) throw Error("That variant SKU already exists.");
             const record = {id:variantId || uid(),sku,name:required(form,"name"),hsn:read(form,"hsn"),
               price:read(form,"price") ? number(read(form,"price"),100,0)/100 : null,unit:required(form,"unit"),
               ...Object.fromEntries(["power","lumens","cct","beam"].map(k => [k,read(form,k)]))};
             if (variant) Object.assign(find(current.variants,variantId),record);
             else current.variants.push(record);
+            return current;
           });
           return reopenIntake(id);
         });
     },
     "intake-accessory": id => modal("Add Accessory",input("sku","Accessory SKU") + input("name","Description") +
       textArea("spec","Specifications"),async form => {
-        await update(data => {
-          const product = find(data.productIntakes,id);
+        await mutateIntake(id, products => {
+          const product = find(products,id);
           if (product.stage === "Published") throw Error("Published accessories are locked.");
           const sku = required(form,"sku").toUpperCase();
           if (product.accessories.some(a => a.sku === sku)) throw Error("This accessory is already linked.");
           product.accessories.push({sku,name:required(form,"name"),spec:read(form,"spec")});
+          return product;
         });
         return reopenIntake(id);
       }),
@@ -6247,10 +6596,11 @@ function mountRegister(root) {
       const index = Number(indexString);
       if (!["bom","documents"].includes(kind) || !Number.isInteger(index) || index < 0) return;
       modal("Remove entry","<p>Remove this entry from the product record?</p>",async () => {
-        await update(data => {
-          const product = find(data.productIntakes,id);
+        await mutateIntake(id, products => {
+          const product = find(products,id);
           if (!product || product.stage === "Published" || !product[kind][index]) throw Error("This entry is unavailable.");
           product[kind].splice(index,1);
+          return product;
         });
         return reopenIntake(id);
       },"Remove");
@@ -6260,18 +6610,20 @@ function mountRegister(root) {
       const editing = indexString !== undefined;
       const index = Number(indexString);
       const part = editing ? productById(id)?.bom[index] : null;
-      modal(editing ? "Edit BOM Part" : "Add BOM Part",options("sku","Component SKU",ingredientOptions(),part?.sku || "") +
+      const stockList = (department?.id === "rnd" ? rdState.ingredients : db.ingredients) || [];
+      modal(editing ? "Edit BOM Part" : "Add BOM Part",options("sku","Component SKU",stockList.map(i => [i.id, `${i.id} — ${i.name}`]),part?.sku || "") +
         options("stage","Production stage",values(intakeBomStages),part?.stage || "Assembly") +
         input("dimension","Dimension",part?.dimension || "","text","maxlength=120") + amount("qty","Quantity",part?.qty || 1) +
         input("tag","#Tag",part?.tag || "","text","maxlength=120"),async form => {
-          await update(data => {
-            const product = find(data.productIntakes,id);
-            const component = find(data.ingredients,required(form,"sku"));
+          await mutateIntake(id, products => {
+            const product = find(products,id);
+            const component = find(stockList,required(form,"sku"));
             if (!component || product.stage === "Published" || (editing && !product.bom[index])) throw Error("Choose a component from Database.");
             const entry = {sku:component.id,description:component.name,dimension:read(form,"dimension"),
               qty:number(read(form,"qty"),1),unit:component.unit,tag:read(form,"tag"),stage:required(form,"stage")};
             if (editing) product.bom[index] = entry;
             else product.bom.push(entry);
+            return product;
           });
           return reopenIntake(id);
         });
@@ -6296,10 +6648,11 @@ function mountRegister(root) {
           url = uploaded.url;
         }
         if (!url) throw Error("Choose a file or enter a document URL.");
-        await update(data => {
-          const product = find(data.productIntakes,id);
+        await mutateIntake(id, products => {
+          const product = find(products,id);
           if (product.stage === "Published") throw Error("Published documents are locked.");
           product.documents.push({url,type:required(form,"type"),name:required(form,"name"),customerVisible:form.has("customerVisible")});
+          return product;
         });
         return reopenIntake(id);
       }),
@@ -6307,30 +6660,36 @@ function mountRegister(root) {
       const product = productById(id);
       const target = nextIntakeStage(product);
       if (!target) return;
+      const stockList = (department?.id === "rnd" ? rdState.ingredients : db.ingredients) || [];
       modal(target, `<p>${esc(product.name)} · ${esc(product.stage)} → ${esc(target)}</p>` +
         textArea("note","Review notes"),async form => {
-          await update(data => {
-            const current = find(data.productIntakes,id);
+          await mutateIntake(id, (products, _existing, data) => {
+            const current = find(products,id);
             if (!current || nextIntakeStage(current) !== target) throw Error("The launch stage has changed.");
             validateIntakeReview(current,target);
-          if (target === "Published") {
+            (current.history ||= []).push({stage:target,date:new Date().toISOString(),note:read(form,"note")});
+            current.stage = target;
+            return current;
+          }, (current, data) => {
+            if (target !== "Published") return [];
+            const menuOut = [];
             for (const variant of current.variants) {
-              if (data.menu.some(row => String(row.code || "").toUpperCase() === variant.sku))
+              if (data && data.menu.some(row => String(row.code || "").toUpperCase() === variant.sku))
                 throw Error("Variant SKU already exists in the product register: " + variant.sku);
               const parts = current.bom.filter(row => !/^D0\.(?:\d+\.0|0\.\d+)$/i.test(row.sku));
               const {led,driver} = variant.configuration;
               for (const sku of [`D0.${led}.0`,`D0.0.${driver}`]) {
-                const component = data.ingredients.find(row => row.id.toUpperCase() === sku.toUpperCase());
+                const component = stockList.find(row => row.id.toUpperCase() === sku.toUpperCase());
                 if (!component) throw Error("Register matching electronic component " + sku + " in Database first.");
                 const explicit = current.bom.find(row => row.sku === component.id);
                 parts.push(explicit || {sku:component.id,description:component.name,qty:1,unit:component.unit,stage:"Assembly"});
               }
               const recipe = {};
               for (const row of parts) {
-                if (!find(data.ingredients,row.sku)) throw Error("BOM component " + row.sku + " is missing.");
+                if (!find(stockList,row.sku)) throw Error("BOM component " + row.sku + " is missing.");
                 recipe[row.sku] = (recipe[row.sku] || 0) + row.qty;
               }
-              data.menu.push({id:"intake-" + variant.id,code:variant.sku,name:current.name,
+              menuOut.push({id:"intake-" + variant.id,code:variant.sku,name:current.name,
                 group:current.category,fam:current.family,image:current.image,variant:variant.name,hsn:variant.hsn,price:variant.price,unit:variant.unit,
                 description:current.description,applicationCode:current.applicationCode,configuration:{...variant.configuration,code:variant.sku},specs:{watts:variant.power,beam:variant.beam,cct:variant.cct},
                 recipe:{...recipe},bomRevision:1,
@@ -6340,9 +6699,7 @@ function mountRegister(root) {
                   return stageParts.length ? [[variant.sku,stage,1,"set",stageParts]] : [];
                 })});
             }
-          }
-            (current.history ||= []).push({stage:target,date:new Date().toISOString(),note:read(form,"note")});
-            current.stage = target;
+            return menuOut;
           });
           return reopenIntake(id);
         },target === "Published" ? "Publish to catalogue" : "Confirm stage");
@@ -7035,12 +7392,21 @@ function mountRegister(root) {
     "reload-production": () => directoryOpen ? refreshDepartments() : loadProduction(),
     "logout-production": async () => {
       actions["supplier-master-lock"]();
+      resetRdState();
       const response = await fetch("/api/inventory", {
         method:"POST", credentials:"same-origin", headers:{"Content-Type":"application/json"},
         body:JSON.stringify({action:"logout"})
       });
       if (!response.ok) throw Error("Sign-out failed. Please retry.");
       window.location.replace("/sign-in.html");
+    },
+    "system-settings": () => {
+      modal("System Settings", `<p>This production register is stored in Google Sheets.</p>
+        <div class="row">
+          ${btn("Reload from Google Sheets", "reload-production", "", "primary")}
+          ${btn("Export database to JSON", "export-db")}
+          ${canSeed && revision === 0 ? btn("Load sample records", "seed-production") : ""}
+        </div>`);
     },
     "seed-production": () => {
       if (!canSeed || revision !== 0) throw Error("Sample records require an empty register and an Admin account.");
@@ -7184,6 +7550,313 @@ function mountRegister(root) {
       if (host) host.outerHTML = familyEditorBody();
     },
 
+    "rd-entry": async () => {
+      note("Checking R&D access…");
+      try {
+        const status = await productionRequest("rdStatus");
+        note("");
+        if (status.authenticated) {
+          enterRdDepartment(status.member);
+          return;
+        }
+        modal("R&D Workspace · Confidential Sign In",
+          `<p class="muted">Enter your dedicated R&amp;D Member ID and Password to access confidential product development.</p>` +
+          input("memberId", "R&D Member ID", "", "text", "required autocomplete='username'") +
+          input("password", "Password", "", "password", "required autocomplete='current-password'") +
+          (status.bootstrapAllowed ? `<div style="margin-top:8px">${btn("First-time Setup: Create Initial R&D Lead", "rd-bootstrap-open", "", "mini")}</div>` : ""),
+          async form => {
+            const res = await productionRequest("rdLogin", {
+              memberId: required(form, "memberId"),
+              password: String(form.get("password") || "")
+            });
+            return () => enterRdDepartment(res.member);
+          }, "Unlock R&D Workspace");
+      } catch (error) {
+        note(error.message);
+      }
+    },
+    "rd-bootstrap-open": () => {
+      modal("Initialize First R&D Lead",
+        `<p>Create the initial R&amp;D Lead ID and Password. Once initialized, this Lead can create R&amp;D teams and additional member accounts inside R&amp;D.</p>` +
+        input("memberId", "R&D Lead ID", "RD-LEAD-01", "text", "required pattern='[A-Za-z0-9._-]{2,60}' maxlength='60'") +
+        input("name", "Full Name", "", "text", "required maxlength='120'") +
+        input("password", "Password (min 6 characters)", "", "password", "required minlength='6' autocomplete='new-password'") +
+        input("confirmPassword", "Confirm Password", "", "password", "required minlength='6' autocomplete='new-password'"),
+        async form => {
+          const password = String(form.get("password") || "");
+          if (password !== String(form.get("confirmPassword") || "")) throw Error("Passwords do not match.");
+          const res = await productionRequest("rdBootstrap", {
+            memberId: required(form, "memberId"),
+            name: required(form, "name"),
+            password
+          });
+          return () => enterRdDepartment(res.member);
+        }, "Create R&D Lead & Enter");
+    },
+    "rd-logout": async () => {
+      await productionRequest("rdLogout").catch(() => null);
+      resetRdState();
+      department = null;
+      directoryOpen = true;
+      render();
+      note("Locked R&D workspace.");
+    },
+    "rd-reload": () => loadRdWorkspace(),
+    "rd-stage-filter": id => { rdState.stageFilter = id || "All"; render(); },
+    "rd-project-select": id => { rdState.selectedProjectId = id; render(); },
+    "rd-project-tab": id => { rdState.projectTab = id || "overview"; render(); },
+    "rd-project-edit": id => {
+      if (!rdState.isLead) return;
+      const existing = id ? find(rdState.projects, id) : null;
+      const teamBoxes = (rdState.teams || []).map(t => {
+        const checked = existing?.teamIds?.includes(t.id) ? "checked" : "";
+        return `<label><input type="checkbox" name="teamIds" value="${esc(t.id)}" ${checked}> ${esc(t.name)}${t.focus ? ` (${esc(t.focus)})` : ""}</label>`;
+      }).join("");
+      const memberBoxes = (rdState.members || []).filter(m => m.active !== false && m.role !== "lead").map(m => {
+        const checked = existing?.memberIds?.includes(m.id) ? "checked" : "";
+        return `<label><input type="checkbox" name="memberIds" value="${esc(m.id)}" ${checked}> ${esc(m.name)} (${esc(m.memberId)})</label>`;
+      }).join("");
+      modal(existing ? `Edit R&D Project · ${existing.code}` : "Create Confidential R&D Project",
+        `<div class="fields">${input("code", "Project Code", existing?.code || "RND-" + String((rdState.projects || []).length + 1).padStart(3, "0"))}
+        ${input("name", "Project Name", existing?.name || "")}
+        ${options("stage", "Development Stage", values(rdStages), existing?.stage || "Concept")}
+        <label>Target Application Code<input name="applicationCode" list="application-codes" value="${esc(existing?.applicationCode || "")}" maxlength="80"></label>
+        ${input("family", "Target Product Family", existing?.family || "", "text", "maxlength=100")}</div>` +
+        `<datalist id="application-codes">${applicationEntries().map(row => `<option value="${esc(row.code)}">${esc([row.application,row.category].filter(Boolean).join(" · "))}</option>`).join("")}</datalist>` +
+        textArea("summary", "Project Brief & Objectives", existing?.summary || "") +
+        textArea("specs", "Target Technical Specifications", existing?.specs || "") +
+        `<div><strong>Authorized R&amp;D Teams</strong><div class="rd-check-list">${teamBoxes || '<small class="muted">Create R&D teams under Teams & Access first.</small>'}</div></div>` +
+        `<div><strong>Additional Direct Members</strong><div class="rd-check-list">${memberBoxes || '<small class="muted">No non-lead R&D members added yet.</small>'}</div></div>`,
+        async form => {
+          const payload = {
+            ...(existing || {}),
+            code: required(form, "code").toUpperCase(),
+            name: required(form, "name"),
+            stage: required(form, "stage"),
+            applicationCode: normalizeFittingCode(read(form, "applicationCode")),
+            family: read(form, "family"),
+            summary: read(form, "summary"),
+            specs: read(form, "specs"),
+            teamIds: form.getAll("teamIds"),
+            memberIds: form.getAll("memberIds")
+          };
+          await saveRdProject(payload);
+        }, existing ? "Save Project" : "Create Project");
+      $("dialog").classList.add("estimate-editor");
+    },
+    "rd-project-delete": id => {
+      const existing = find(rdState.projects, id);
+      if (!existing || !rdState.isLead) return;
+      modal("Delete R&D Project", `<p>Permanently remove confidential project <strong>${esc(existing.code)} · ${esc(existing.name)}</strong>?</p>`, async () => {
+        await productionRequest("rdDeleteProject", { id });
+        rdState.projects = rdState.projects.filter(p => p.id !== id);
+        rdState.selectedProjectId = rdState.projects[0]?.id || null;
+        render();
+      }, "Delete");
+    },
+    "rd-task-add": projId => {
+      const p = find(rdState.projects, projId);
+      if (!p) return;
+      const collabs = rdProjectCollaborators(p);
+      modal("Add Prototype Task",
+        input("title", "Task description") +
+        options("status", "Status", values(rdTaskStatuses), "Todo") +
+        options("assigneeMemberId", "Assignee", [["", "Unassigned"], ...collabs.map(m => [m.id, `${m.name} (${m.memberId})`])], rdState.me?.id || "") +
+        input("dueDate", "Target date", "", "date"),
+        async form => {
+          const next = structuredClone(p);
+          next.tasks ||= [];
+          next.tasks.push({
+            id: uid(),
+            title: required(form, "title"),
+            status: required(form, "status"),
+            assigneeMemberId: read(form, "assigneeMemberId"),
+            dueDate: read(form, "dueDate")
+          });
+          await saveRdProject(next);
+          rdState.projectTab = "tasks";
+        });
+    },
+    "rd-task-remove": async pair => {
+      const [projId, taskId] = String(pair || "").split(":");
+      const p = find(rdState.projects, projId);
+      if (!p) return;
+      const next = structuredClone(p);
+      next.tasks = (next.tasks || []).filter(t => t.id !== taskId);
+      await saveRdProject(next);
+    },
+    "rd-bom-add": projId => {
+      const p = find(rdState.projects, projId);
+      if (!p) return;
+      const stockOpts = (rdState.ingredients || []).map(i => `<option value="${esc(i.id)}">${esc(i.name)}</option>`).join("");
+      modal("Add R&D BOM Component",
+        `<label>Stockroom SKU (or enter a custom prototype SKU)<input name="sku" list="rd-bom-skus" maxlength="100"></label>
+        <datalist id="rd-bom-skus">${stockOpts}</datalist>` +
+        input("description", "Component / Part Description", "", "text", "maxlength=200") +
+        `<div class="fields">${amount("qty", "Quantity", 1)}${options("unit", "Unit", values(["piece", "meter", "kg", "pack", "set"]), "piece")}
+        ${options("stage", "Development Stage", values(["Optics", "Housing", "Electronics", "Thermal", ...intakeBomStages]), "Assembly")}</div>` +
+        input("notes", "Specifications / Supplier note", "", "text", "maxlength=300"),
+        async form => {
+          const sku = read(form, "sku").toUpperCase();
+          const stock = sku ? find(rdState.ingredients || [], sku) : null;
+          const description = read(form, "description") || stock?.name;
+          if (!description) throw Error("Enter a component SKU or description.");
+          const next = structuredClone(p);
+          next.bomItems ||= [];
+          next.bomItems.push({
+            sku: sku || "CUSTOM",
+            description,
+            qty: number(read(form, "qty"), 1),
+            unit: read(form, "unit") || stock?.unit || "piece",
+            stage: required(form, "stage"),
+            notes: read(form, "notes")
+          });
+          await saveRdProject(next);
+          rdState.projectTab = "bom";
+        });
+    },
+    "rd-bom-remove": async pair => {
+      const [projId, idxStr] = String(pair || "").split(":");
+      const p = find(rdState.projects, projId);
+      if (!p) return;
+      const next = structuredClone(p);
+      next.bomItems = (next.bomItems || []).filter((_b, idx) => idx !== Number(idxStr));
+      await saveRdProject(next);
+    },
+    "rd-doc-add": projId => {
+      const p = find(rdState.projects, projId);
+      if (!p) return;
+      modal("Attach R&D Design File / Drawing",
+        options("type", "Document Type", values(rdDocTypes), "CAD / STEP") +
+        input("name", "Document Title") +
+        input("url", "Document URL (HTTPS)", "", "url", "maxlength=2048") +
+        '<label>Or upload a file<input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.ies,.ldt"></label>',
+        async form => {
+          let url = productUrl(read(form, "url"));
+          const file = form.get("file");
+          if (file?.size) {
+            if (file.size > 3000000) throw Error("Use a document link for files over 3 MB.");
+            const encoded = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result).split(",")[1]);
+              reader.onerror = () => reject(Error("Could not read file."));
+              reader.readAsDataURL(file);
+            });
+            const uploaded = await productionRequest("intakeUpload", { name: file.name, mime: file.type, encoded });
+            url = uploaded.url;
+          }
+          if (!url) throw Error("Upload a file or enter a document URL.");
+          const next = structuredClone(p);
+          next.documents ||= [];
+          next.documents.push({
+            id: uid(),
+            type: required(form, "type"),
+            name: required(form, "name"),
+            url,
+            addedBy: rdState.me?.name || rdState.me?.memberId || "R&D",
+            createdAt: new Date().toISOString()
+          });
+          await saveRdProject(next);
+          rdState.projectTab = "files";
+        });
+    },
+    "rd-doc-remove": async pair => {
+      const [projId, docId] = String(pair || "").split(":");
+      const p = find(rdState.projects, projId);
+      if (!p) return;
+      const next = structuredClone(p);
+      next.documents = (next.documents || []).filter(d => d.id !== docId);
+      await saveRdProject(next);
+    },
+    "rd-note-add": projId => {
+      const p = find(rdState.projects, projId);
+      if (!p) return;
+      modal("Add Engineering Note", textArea("text", "Note"), async form => {
+        const next = structuredClone(p);
+        next.notes ||= [];
+        next.notes.push({
+          id: uid(),
+          authorId: rdState.me?.memberId || "",
+          authorName: rdState.me?.name || "R&D Member",
+          text: required(form, "text"),
+          createdAt: new Date().toISOString()
+        });
+        await saveRdProject(next);
+        rdState.projectTab = "notes";
+      });
+    },
+    "rd-note-remove": async pair => {
+      const [projId, noteId] = String(pair || "").split(":");
+      const p = find(rdState.projects, projId);
+      if (!p) return;
+      const next = structuredClone(p);
+      next.notes = (next.notes || []).filter(n => n.id !== noteId);
+      await saveRdProject(next);
+    },
+    "rd-project-new-intake": projId => actions["intake-edit"]("proj:" + projId),
+    "rd-team-edit": id => {
+      if (!rdState.isLead) return;
+      const existing = id ? find(rdState.teams, id) : null;
+      const memberBoxes = (rdState.members || []).map(m => {
+        const checked = existing?.memberIds?.includes(m.id) || (m.teamIds || []).includes(id) ? "checked" : "";
+        return `<label><input type="checkbox" name="memberIds" value="${esc(m.id)}" ${checked}> ${esc(m.name)} (${esc(m.memberId)})</label>`;
+      }).join("");
+      modal(existing ? `Edit Team · ${existing.name}` : "Create R&D Team",
+        input("name", "Team Name", existing?.name || "") +
+        input("focus", "Discipline / Focus", existing?.focus || "", "text", "maxlength=140") +
+        textArea("description", "Team Responsibilities", existing?.description || "") +
+        `<div><strong>Team Members</strong><div class="rd-check-list">${memberBoxes || '<small class="muted">Add R&D members first.</small>'}</div></div>`,
+        async form => {
+          await productionRequest("rdSaveTeam", {
+            team: {
+              id: existing?.id,
+              name: required(form, "name"),
+              focus: read(form, "focus"),
+              description: read(form, "description"),
+              memberIds: form.getAll("memberIds")
+            }
+          });
+          await loadRdWorkspace();
+        }, existing ? "Save Team" : "Create Team");
+    },
+    "rd-team-delete": id => {
+      const existing = find(rdState.teams, id);
+      if (!existing || !rdState.isLead) return;
+      modal("Delete R&D Team", `<p>Delete team <strong>${esc(existing.name)}</strong>? Members will lose access to projects linked only through this team.</p>`, async () => {
+        await productionRequest("rdSaveTeam", { remove: true, id });
+        await loadRdWorkspace();
+      }, "Delete");
+    },
+    "rd-member-edit": id => {
+      if (!rdState.isLead) return;
+      const existing = id ? find(rdState.members, id) : null;
+      const teamBoxes = (rdState.teams || []).map(t => {
+        const checked = existing?.teamIds?.includes(t.id) ? "checked" : "";
+        return `<label><input type="checkbox" name="teamIds" value="${esc(t.id)}" ${checked}> ${esc(t.name)}</label>`;
+      }).join("");
+      modal(existing ? `Edit R&D Member · ${existing.memberId}` : "Add R&D Member Credentials",
+        input("memberId", "Member ID (login username)", existing?.memberId || "", "text", "required pattern='[A-Za-z0-9._-]{2,60}' maxlength='60'") +
+        input("name", "Full Name", existing?.name || "", "text", "required maxlength='120'") +
+        options("role", "R&D Role", [["member", "Team Member (sees assigned projects only)"], ["lead", "R&D Lead (sees all projects & manages teams)"]], existing?.role || "member") +
+        input("password", existing ? "Reset Password (leave blank to keep existing)" : "Initial Password (min 6 characters)", "", "password", existing ? "minlength='6' autocomplete='new-password'" : "required minlength='6' autocomplete='new-password'") +
+        options("active", "Account Status", [["true", "Active"], ["false", "Suspended"]], existing?.active === false ? "false" : "true") +
+        `<div><strong>Assign to R&amp;D Teams</strong><div class="rd-check-list">${teamBoxes || '<small class="muted">No teams created yet.</small>'}</div></div>`,
+        async form => {
+          await productionRequest("rdSaveMember", {
+            member: {
+              id: existing?.id,
+              memberId: required(form, "memberId"),
+              name: required(form, "name"),
+              role: required(form, "role"),
+              password: String(form.get("password") || ""),
+              active: read(form, "active") !== "false",
+              teamIds: form.getAll("teamIds")
+            }
+          });
+          await loadRdWorkspace();
+        }, existing ? "Save Member" : "Create Member");
+    },
+
     "nomen-cat": id => { nomenFilter.cat = id; render(); },
 
     "nomen-clear": () => { nomenFilter = { cat: "", height: "", query: "", status: "" }; render(); },
@@ -7240,9 +7913,38 @@ function mountRegister(root) {
       nomenFilter.query = event.target.value;
       render();
     }
+    if(event.target.id === "rd-project-search") {
+      rdState.query = event.target.value;
+      const pos = event.target.selectionStart;
+      render();
+      const field = $("rd-project-search");
+      if (field) {
+        field.focus({preventScroll:true});
+        try { field.setSelectionRange(pos, pos); } catch {}
+      }
+    }
   });
 
   listen(root, "change", event => {
+    if(event.target.classList.contains("rd-task-status-select")) {
+      const p = find(rdState.projects, event.target.dataset.proj);
+      if (!p) return;
+      const next = structuredClone(p);
+      const task = find(next.tasks || [], event.target.dataset.task);
+      if (task) {
+        task.status = event.target.value;
+        saveRdProject(next).catch(error => { render(); note(error.message); });
+      }
+      return;
+    }
+    if(event.target.classList.contains("rd-project-stage-select")) {
+      const p = find(rdState.projects, event.target.dataset.proj);
+      if (!p) return;
+      const next = structuredClone(p);
+      next.stage = event.target.value;
+      saveRdProject(next).catch(error => { render(); note(error.message); });
+      return;
+    }
     if(event.target.id === "nomen-height") {
       nomenFilter.height = event.target.value;
       render();

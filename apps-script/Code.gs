@@ -41,6 +41,7 @@ function doPost(e) {
     }
 
     var action = String(input.action || '').trim();
+    if (action === 'rdLoadVault' || action === 'rdSaveVault' || action === 'rdSyncProductIntake') return reply_(retinaRd_(input));
     if (action === 'serviceLoad' || action === 'serviceSave') return reply_(retinaService_(input));
     if (action === 'crmLoad' || action === 'crmSave') return reply_(retinaCrm_(input));
     if (['productionLoad', 'productionSave', 'estimateSave', 'estimateIssue', 'estimatePayment', 'estimateEdit', 'estimateDelete', 'invoiceGenerate', 'invoiceEdit', 'invoiceIssue', 'invoiceFollowUp', 'fgCheckIn', 'readyDispatch', 'saveDispatchDetails', 'pickupUpdate', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive', 'purchaseHistoryImport', 'purchaseHistoryLinkSku', 'purchaseHistoryDelete', 'invoicePayment', 'salesProjectCreate'].indexOf(action) !== -1) {

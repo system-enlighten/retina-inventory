@@ -78,6 +78,7 @@ function buildRetinaOutputFromDocumentation(projectId, projectName, meta, doc, z
 const oauth = new OAuth2Client();
 const sessionKey = () => process.env.RETINA_SESSION_SECRET || process.env.RETINA_SHARED_SECRET;
 const cookieName = 'retina_session';
+const rdCookieName = 'retina_rd_session';
 function signSession(email) {
   const data = Buffer.from(JSON.stringify({email, exp:Date.now()+14*86400000})).toString('base64url');
   const sig = crypto.createHmac('sha256',sessionKey()).update(data).digest('base64url');
@@ -95,6 +96,107 @@ function verifySession(req) {
 }
 function setCookie(res,value,maxAge) {
   res.setHeader('Set-Cookie',`${cookieName}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`);
+}
+function signRdSession(email, memberId, role) {
+  const data = Buffer.from(JSON.stringify({email, memberId, role, exp:Date.now()+12*3600000})).toString('base64url');
+  const sig = crypto.createHmac('sha256',sessionKey()).update('rd:' + data).digest('base64url');
+  return `${data}.${sig}`;
+}
+function verifyRdCookie(req, email) {
+  if (!sessionKey() || !email) return null;
+  const raw = (req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(rdCookieName+'='))?.slice(rdCookieName.length+1);
+  if (!raw) return null;
+  const [data,sig] = raw.split('.');
+  if (!data || !sig) return null;
+  const expected = crypto.createHmac('sha256',sessionKey()).update('rd:' + data).digest('base64url');
+  if (sig.length!==expected.length || !crypto.timingSafeEqual(Buffer.from(sig),Buffer.from(expected))) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(data,'base64url').toString());
+    if (!payload.exp || payload.exp <= Date.now() || payload.email !== email || !payload.memberId) return null;
+    return payload;
+  } catch { return null; }
+}
+function setRdCookie(res, value, maxAge) {
+  res.setHeader('Set-Cookie',`${rdCookieName}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`);
+}
+function hashRdPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 32).toString('hex');
+  return { salt, hash };
+}
+function verifyRdPassword(password, salt, hash) {
+  if (!salt || !hash || typeof password !== 'string' || password.length > 1024) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 32);
+    const expected = Buffer.from(hash, 'hex');
+    return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+  } catch { return false; }
+}
+function rdDigestEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !b) return false;
+  const hash = v => crypto.createHash('sha256').update(v).digest();
+  return crypto.timingSafeEqual(hash(a), hash(b));
+}
+async function appsScriptPost(url, payload, timeoutMs = 18000) {
+  const upstream = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  let result;
+  try { result = await upstream.json(); } catch { throw Error('Apps Script did not return JSON.'); }
+  return result;
+}
+function buildRdContext(rdCookiePayload, vaultData) {
+  if (!rdCookiePayload) return null;
+  const envId = String(process.env.RETINA_RD_ID || '').trim();
+  const envPass = String(process.env.RETINA_RD_PASSWORD || '');
+  if (rdCookiePayload.memberId === '__ENV_MASTER__' && envId && envPass) {
+    return {
+      isEnvMaster: true,
+      member: { id: 'env-master', memberId: envId, name: 'R&D Lead (Master)', role: 'lead', teamIds: [], active: true }
+    };
+  }
+  const member = (vaultData.members || []).find(m =>
+    m && m.active !== false && String(m.memberId || '').toLowerCase() === String(rdCookiePayload.memberId || '').toLowerCase());
+  if (!member) return null;
+  return { isEnvMaster: false, member };
+}
+function rdMemberTeamSet(rdCtx, teams = []) {
+  const set = new Set(Array.isArray(rdCtx?.member?.teamIds) ? rdCtx.member.teamIds : []);
+  const id = rdCtx?.member?.id;
+  if (id) {
+    for (const t of teams) {
+      if (Array.isArray(t?.memberIds) && t.memberIds.includes(id)) set.add(t.id);
+    }
+  }
+  return set;
+}
+function isRdLead(rdCtx) {
+  return Boolean(rdCtx?.isEnvMaster || rdCtx?.member?.role === 'lead');
+}
+function canAccessRdProject(rdCtx, teams, project) {
+  if (!rdCtx || !project) return false;
+  if (isRdLead(rdCtx)) return true;
+  const myId = rdCtx.member?.id;
+  if (myId && Array.isArray(project.memberIds) && project.memberIds.includes(myId)) return true;
+  const myTeams = rdMemberTeamSet(rdCtx, teams);
+  if (Array.isArray(project.teamIds) && project.teamIds.some(tid => myTeams.has(tid))) return true;
+  return false;
+}
+function sanitizeRdMember(member, includeAdminFields = false) {
+  if (!member) return null;
+  const out = {
+    id: member.id,
+    memberId: member.memberId,
+    name: member.name,
+    role: member.role === 'lead' ? 'lead' : 'member',
+    teamIds: Array.isArray(member.teamIds) ? member.teamIds : [],
+    active: member.active !== false
+  };
+  if (includeAdminFields) out.createdAt = member.createdAt || '';
+  return out;
 }
 const housingAdapterBrackets = Object.fromEntries(housingDatabase.rows.map(row => [row[0],row[18]]));
 const housingHeatSinks = Object.fromEntries(housingDatabase.rows.map(row => [row[0],row[14]]));
@@ -140,7 +242,13 @@ export default async function handler(req,res) {
   if(req.method!=='POST') return res.status(405).json({error:'POST required'});
   try {
     const action=req.body?.action;
-    if(action==='logout') {setCookie(res,'',0);return res.json({ok:true});}
+    if(action==='logout') {
+      res.setHeader('Set-Cookie', [
+        `${cookieName}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`,
+        `${rdCookieName}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`
+      ]);
+      return res.json({ok:true});
+    }
     let email=verifySession(req);
     let profile=null;
     let freshlyAuthenticated=false;
@@ -164,10 +272,356 @@ export default async function handler(req,res) {
     if(freshlyAuthenticated && sessionKey()) setCookie(res,signSession(email),14*86400);
     const access=accessFor(employee);
     const canSee=id=>access.departments.includes(id);
+    const rdCookiePayload = verifyRdCookie(req, email);
     if(action==='me') return res.json({email,role:employee.Role||employee.role||'Employee',name:profile?.name||email,departments:access.departments});
+    if (['rdStatus','rdBootstrap','rdLogin','rdLogout','rdLoad','rdSaveProject','rdDeleteProject','rdSaveTeam','rdSaveMember','rdSaveIntake'].includes(action)) {
+      if (action === 'rdLogout') {
+        setRdCookie(res, '', 0);
+        return res.json({ ok: true });
+      }
+      const { RETINA_SCRIPT_URL: url, RETINA_SHARED_SECRET: secret } = process.env;
+      if (!url || !secret) return res.status(503).json({ error: 'Apps Script is not configured.' });
+      const vaultRes = await appsScriptPost(url, { action: 'rdLoadVault', secret, email });
+      if (!vaultRes.ok) return res.status(502).json({ error: vaultRes.error || 'Could not load R&D vault.' });
+      const vault = vaultRes.data || { members: [], teams: [], projects: [] };
+      const vaultRevision = Number(vaultRes.revision || 0);
+      const envId = String(process.env.RETINA_RD_ID || '').trim();
+      const envPass = String(process.env.RETINA_RD_PASSWORD || '');
+      const hasEnvCreds = Boolean(envId && envPass);
+      const hasLead = hasEnvCreds || (vault.members || []).some(m => m && m.active !== false && m.role === 'lead');
+
+      if (action === 'rdStatus') {
+        const rdCtx = buildRdContext(rdCookiePayload, vault);
+        return res.json({
+          ok: true,
+          authenticated: Boolean(rdCtx),
+          bootstrapAllowed: Boolean(access.admin && !hasLead),
+          envConfigured: hasEnvCreds,
+          member: rdCtx ? sanitizeRdMember(rdCtx.member, isRdLead(rdCtx)) : null
+        });
+      }
+
+      if (action === 'rdBootstrap') {
+        if (!access.admin) return res.status(403).json({ error: 'Company Admin access is required to initialize R&D.' });
+        if (hasLead) return res.status(409).json({ error: 'An R&D Lead account already exists. Sign in with R&D ID and Password.' });
+        const memberId = String(req.body?.memberId || '').trim().slice(0, 60);
+        const name = String(req.body?.name || profile?.name || 'R&D Lead').trim().slice(0, 120);
+        const password = String(req.body?.password || '');
+        if (!memberId || !/^[A-Za-z0-9._-]{2,60}$/.test(memberId)) {
+          return res.status(400).json({ error: 'Enter a valid Member ID (2-60 letters, digits, ., _, -).' });
+        }
+        if (password.length < 6 || password.length > 1024) {
+          return res.status(400).json({ error: 'Choose a password with at least 6 characters.' });
+        }
+        const { salt, hash } = hashRdPassword(password);
+        const member = {
+          id: 'rdm_' + crypto.randomUUID(),
+          memberId,
+          name,
+          role: 'lead',
+          teamIds: [],
+          salt,
+          hash,
+          active: true,
+          createdAt: new Date().toISOString()
+        };
+        vault.members = [member];
+        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+        if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not initialize R&D Lead.' });
+        if (sessionKey()) setRdCookie(res, signRdSession(email, member.memberId, 'lead'), 12 * 3600);
+        return res.json({ ok: true, authenticated: true, member: sanitizeRdMember(member, true) });
+      }
+
+      if (action === 'rdLogin') {
+        const memberId = String(req.body?.memberId || '').trim();
+        const password = String(req.body?.password || '');
+        if (!memberId || !password) return res.status(400).json({ error: 'Enter both R&D ID and Password.' });
+        if (hasEnvCreds && memberId.toLowerCase() === envId.toLowerCase() && rdDigestEqual(password, envPass)) {
+          if (sessionKey()) setRdCookie(res, signRdSession(email, '__ENV_MASTER__', 'lead'), 12 * 3600);
+          return res.json({
+            ok: true,
+            authenticated: true,
+            member: { id: 'env-master', memberId: envId, name: 'R&D Lead (Master)', role: 'lead', teamIds: [], active: true }
+          });
+        }
+        const found = (vault.members || []).find(m =>
+          m && String(m.memberId || '').toLowerCase() === memberId.toLowerCase());
+        if (!found || found.active === false || !verifyRdPassword(password, found.salt, found.hash)) {
+          return res.status(403).json({ error: 'Invalid R&D Member ID or Password.' });
+        }
+        if (sessionKey()) setRdCookie(res, signRdSession(email, found.memberId, found.role === 'lead' ? 'lead' : 'member'), 12 * 3600);
+        return res.json({ ok: true, authenticated: true, member: sanitizeRdMember(found, found.role === 'lead') });
+      }
+
+      const rdCtx = buildRdContext(rdCookiePayload, vault);
+      if (!rdCtx) return res.status(401).json({ error: 'R&D sign-in required. Click WORKSPACE INDEX to authenticate.' });
+      const lead = isRdLead(rdCtx);
+
+      if (action === 'rdLoad') {
+        const allTeams = vault.teams || [];
+        const allProjects = vault.projects || [];
+        const visibleProjects = allProjects.filter(p => canAccessRdProject(rdCtx, allTeams, p));
+        const myTeams = rdMemberTeamSet(rdCtx, allTeams);
+        const visibleTeamIds = new Set(myTeams);
+        for (const p of visibleProjects) {
+          for (const tid of (p.teamIds || [])) visibleTeamIds.add(tid);
+        }
+        const visibleTeams = lead ? allTeams : allTeams.filter(t => visibleTeamIds.has(t.id));
+        const visibleMemberIds = new Set([rdCtx.member.id]);
+        for (const t of visibleTeams) {
+          for (const mid of (t.memberIds || [])) visibleMemberIds.add(mid);
+        }
+        for (const p of visibleProjects) {
+          for (const mid of (p.memberIds || [])) visibleMemberIds.add(mid);
+        }
+        const visibleMembers = (vault.members || [])
+          .filter(m => lead || visibleMemberIds.has(m.id))
+          .map(m => sanitizeRdMember(m, lead));
+
+        const hiddenProjectIds = new Set(allProjects.filter(p => !visibleProjects.some(vp => vp.id === p.id)).map(p => p.id));
+        const hiddenIntakeIds = new Set(allProjects.filter(p => hiddenProjectIds.has(p.id)).flatMap(p => p.linkedIntakeIds || []));
+
+        let regState = null;
+        try {
+          const prodRes = await appsScriptPost(url, { action: 'productionLoad', secret, email });
+          if (prodRes.ok && prodRes.state) regState = prodRes.state;
+        } catch {}
+
+        const rawIntakes = regState?.productIntakes || [];
+        const visibleIntakes = lead ? rawIntakes : rawIntakes.filter(item =>
+          (!item.projectId || !hiddenProjectIds.has(item.projectId)) && !hiddenIntakeIds.has(item.id));
+        const ingredients = (regState?.ingredients || []).map(item => ({
+          id: item.id, name: item.name, group: item.group, unit: item.unit, spec: item.spec || ''
+        }));
+
+        return res.json({
+          ok: true,
+          revision: vaultRevision,
+          me: sanitizeRdMember(rdCtx.member, lead),
+          isLead: lead,
+          projects: visibleProjects,
+          teams: visibleTeams,
+          members: visibleMembers,
+          productIntakes: visibleIntakes,
+          ingredients,
+          housingData: housingConfiguration,
+          housingDatabase,
+          housingBomMaster
+        });
+      }
+
+      if (action === 'rdSaveProject') {
+        const inputProj = req.body?.project;
+        if (!inputProj || typeof inputProj !== 'object') return res.status(400).json({ error: 'Invalid R&D project data.' });
+        const existingIdx = inputProj.id ? (vault.projects || []).findIndex(p => p.id === inputProj.id) : -1;
+        const existing = existingIdx >= 0 ? vault.projects[existingIdx] : null;
+        if (existing && !canAccessRdProject(rdCtx, vault.teams, existing)) {
+          return res.status(403).json({ error: 'You do not have access to this R&D project.' });
+        }
+        if (!existing && !lead) {
+          return res.status(403).json({ error: 'Only R&D Leads can create new confidential R&D projects.' });
+        }
+        const name = String(inputProj.name || '').trim().slice(0, 140);
+        const code = String(inputProj.code || '').trim().slice(0, 60);
+        if (!name || !code) return res.status(400).json({ error: 'Project code and name are required.' });
+        if ((vault.projects || []).some(p => p.id !== existing?.id && String(p.code || '').toUpperCase() === code.toUpperCase())) {
+          return res.status(400).json({ error: 'An R&D project with that code already exists.' });
+        }
+        const stages = ['Concept', 'Prototyping', 'Testing & Validation', 'Documentation', 'Pre-Production', 'Completed'];
+        const stage = stages.includes(inputProj.stage) ? inputProj.stage : (existing?.stage || 'Concept');
+        const cleanList = (arr, limit = 200) => Array.isArray(arr) ? arr.slice(0, limit) : [];
+        const saved = {
+          id: existing ? existing.id : ('rdp_' + crypto.randomUUID()),
+          code,
+          name,
+          stage,
+          applicationCode: String(inputProj.applicationCode || '').trim().slice(0, 80),
+          family: String(inputProj.family || '').trim().slice(0, 100),
+          summary: String(inputProj.summary || '').trim().slice(0, 3000),
+          specs: String(inputProj.specs || '').trim().slice(0, 4000),
+          teamIds: lead ? [...new Set(cleanList(inputProj.teamIds).map(String).filter(Boolean))] : (existing?.teamIds || []),
+          memberIds: lead ? [...new Set(cleanList(inputProj.memberIds).map(String).filter(Boolean))] : (existing?.memberIds || []),
+          tasks: cleanList(inputProj.tasks, 200).map(t => ({
+            id: String(t.id || crypto.randomUUID()),
+            title: String(t.title || '').trim().slice(0, 200),
+            status: ['Todo', 'In Progress', 'Review', 'Done'].includes(t.status) ? t.status : 'Todo',
+            assigneeMemberId: String(t.assigneeMemberId || '').trim().slice(0, 80),
+            dueDate: String(t.dueDate || '').trim().slice(0, 30)
+          })).filter(t => t.title),
+          bomItems: cleanList(inputProj.bomItems, 300).map(b => ({
+            sku: String(b.sku || '').trim().slice(0, 100),
+            description: String(b.description || '').trim().slice(0, 200),
+            qty: Number.isFinite(Number(b.qty)) && Number(b.qty) > 0 ? Number(b.qty) : 1,
+            unit: String(b.unit || 'piece').trim().slice(0, 30),
+            stage: String(b.stage || 'Assembly').trim().slice(0, 60),
+            notes: String(b.notes || '').trim().slice(0, 300)
+          })).filter(b => b.sku || b.description),
+          documents: cleanList(inputProj.documents, 100).map(d => ({
+            id: String(d.id || crypto.randomUUID()),
+            type: String(d.type || 'Design doc').trim().slice(0, 60),
+            name: String(d.name || '').trim().slice(0, 160),
+            url: String(d.url || '').trim().slice(0, 2048),
+            addedBy: String(d.addedBy || rdCtx.member.name).slice(0, 120),
+            createdAt: String(d.createdAt || new Date().toISOString())
+          })).filter(d => d.name && /^https?:\/\//i.test(d.url)),
+          notes: cleanList(inputProj.notes, 300).map(n => ({
+            id: String(n.id || crypto.randomUUID()),
+            authorId: String(n.authorId || rdCtx.member.memberId).slice(0, 60),
+            authorName: String(n.authorName || rdCtx.member.name).slice(0, 120),
+            text: String(n.text || '').trim().slice(0, 2000),
+            createdAt: String(n.createdAt || new Date().toISOString())
+          })).filter(n => n.text),
+          linkedIntakeIds: [...new Set(cleanList(inputProj.linkedIntakeIds).map(String).filter(Boolean))],
+          createdBy: existing?.createdBy || rdCtx.member.memberId,
+          createdAt: existing?.createdAt || new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        };
+        if (existingIdx >= 0) vault.projects[existingIdx] = saved;
+        else (vault.projects ||= []).push(saved);
+        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+        if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not save R&D project.' });
+        return res.json({ ok: true, revision: saveRes.revision, project: saved });
+      }
+
+      if (action === 'rdDeleteProject') {
+        if (!lead) return res.status(403).json({ error: 'Only R&D Leads can delete R&D projects.' });
+        const id = String(req.body?.id || '').trim();
+        if (!id) return res.status(400).json({ error: 'Project ID required.' });
+        vault.projects = (vault.projects || []).filter(p => p.id !== id);
+        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+        if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not delete R&D project.' });
+        return res.json({ ok: true, revision: saveRes.revision });
+      }
+
+      if (action === 'rdSaveTeam') {
+        if (!lead) return res.status(403).json({ error: 'Only R&D Leads can manage R&D teams.' });
+        const inputTeam = req.body?.team;
+        if (req.body?.remove && req.body?.id) {
+          const rmId = String(req.body.id);
+          vault.teams = (vault.teams || []).filter(t => t.id !== rmId);
+          for (const m of (vault.members || [])) m.teamIds = (m.teamIds || []).filter(tid => tid !== rmId);
+          for (const p of (vault.projects || [])) p.teamIds = (p.teamIds || []).filter(tid => tid !== rmId);
+          const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+          if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not remove team.' });
+          return res.json({ ok: true, revision: saveRes.revision });
+        }
+        if (!inputTeam || typeof inputTeam !== 'object') return res.status(400).json({ error: 'Invalid team payload.' });
+        const name = String(inputTeam.name || '').trim().slice(0, 100);
+        if (!name) return res.status(400).json({ error: 'Enter a team name.' });
+        const existingIdx = inputTeam.id ? (vault.teams || []).findIndex(t => t.id === inputTeam.id) : -1;
+        const existing = existingIdx >= 0 ? vault.teams[existingIdx] : null;
+        if ((vault.teams || []).some(t => t.id !== existing?.id && t.name.toLowerCase() === name.toLowerCase())) {
+          return res.status(400).json({ error: 'An R&D team with that name already exists.' });
+        }
+        const memberIds = [...new Set((Array.isArray(inputTeam.memberIds) ? inputTeam.memberIds : []).map(String).filter(Boolean))];
+        const team = {
+          id: existing ? existing.id : ('rdt_' + crypto.randomUUID()),
+          name,
+          focus: String(inputTeam.focus || '').trim().slice(0, 140),
+          description: String(inputTeam.description || '').trim().slice(0, 1000),
+          memberIds,
+          createdAt: existing?.createdAt || new Date().toISOString()
+        };
+        if (existingIdx >= 0) vault.teams[existingIdx] = team;
+        else (vault.teams ||= []).push(team);
+        for (const m of (vault.members || [])) {
+          const set = new Set(Array.isArray(m.teamIds) ? m.teamIds : []);
+          if (memberIds.includes(m.id)) set.add(team.id);
+          else set.delete(team.id);
+          m.teamIds = [...set];
+        }
+        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+        if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not save team.' });
+        return res.json({ ok: true, revision: saveRes.revision, team });
+      }
+
+      if (action === 'rdSaveMember') {
+        if (!lead) return res.status(403).json({ error: 'Only R&D Leads can manage R&D member credentials.' });
+        const inputMember = req.body?.member;
+        if (!inputMember || typeof inputMember !== 'object') return res.status(400).json({ error: 'Invalid member payload.' });
+        const existingIdx = inputMember.id ? (vault.members || []).findIndex(m => m.id === inputMember.id) : -1;
+        const existing = existingIdx >= 0 ? vault.members[existingIdx] : null;
+        const memberId = String(inputMember.memberId || existing?.memberId || '').trim().slice(0, 60);
+        const name = String(inputMember.name || '').trim().slice(0, 120);
+        const role = inputMember.role === 'lead' ? 'lead' : 'member';
+        const active = inputMember.active !== false;
+        if (!memberId || !/^[A-Za-z0-9._-]{2,60}$/.test(memberId)) {
+          return res.status(400).json({ error: 'Member ID must be 2-60 characters (letters, numbers, ., _, -).' });
+        }
+        if (!name) return res.status(400).json({ error: 'Enter the team member name.' });
+        if ((vault.members || []).some(m => m.id !== existing?.id && String(m.memberId || '').toLowerCase() === memberId.toLowerCase())) {
+          return res.status(400).json({ error: 'That Member ID is already registered in R&D.' });
+        }
+        const password = String(inputMember.password || '');
+        if (!existing && (password.length < 6 || password.length > 1024)) {
+          return res.status(400).json({ error: 'Set an initial password of at least 6 characters.' });
+        }
+        if (existing && password && (password.length < 6 || password.length > 1024)) {
+          return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+        }
+        const activeLeadsAfter = (vault.members || []).filter(m =>
+          m.id !== existing?.id && m.active !== false && m.role === 'lead').length + (active && role === 'lead' ? 1 : 0);
+        if (!hasEnvCreds && activeLeadsAfter < 1) {
+          return res.status(400).json({ error: 'Keep at least one active R&D Lead account.' });
+        }
+        const creds = password ? hashRdPassword(password) : { salt: existing.salt, hash: existing.hash };
+        const teamIds = [...new Set((Array.isArray(inputMember.teamIds) ? inputMember.teamIds : []).map(String).filter(Boolean))];
+        const saved = {
+          id: existing ? existing.id : ('rdm_' + crypto.randomUUID()),
+          memberId,
+          name,
+          role,
+          teamIds,
+          salt: creds.salt,
+          hash: creds.hash,
+          active,
+          createdAt: existing?.createdAt || new Date().toISOString()
+        };
+        if (existingIdx >= 0) vault.members[existingIdx] = saved;
+        else (vault.members ||= []).push(saved);
+        for (const t of (vault.teams || [])) {
+          const set = new Set(Array.isArray(t.memberIds) ? t.memberIds : []);
+          if (teamIds.includes(t.id)) set.add(saved.id);
+          else set.delete(saved.id);
+          t.memberIds = [...set];
+        }
+        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+        if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not save R&D member.' });
+        return res.json({ ok: true, revision: saveRes.revision, member: sanitizeRdMember(saved, true) });
+      }
+
+      if (action === 'rdSaveIntake') {
+        const intake = req.body?.intake;
+        const publishedMenuItems = Array.isArray(req.body?.publishedMenuItems) ? req.body.publishedMenuItems : [];
+        if (!intake || typeof intake !== 'object' || !intake.id) {
+          return res.status(400).json({ error: 'Invalid product onboarding record.' });
+        }
+        if (intake.projectId) {
+          const proj = (vault.projects || []).find(p => p.id === intake.projectId);
+          if (!proj || !canAccessRdProject(rdCtx, vault.teams, proj)) {
+            return res.status(403).json({ error: 'You do not have access to the linked R&D project.' });
+          }
+        }
+        if (publishedMenuItems.length && !lead && !access.admin) {
+          return res.status(403).json({ error: 'Only R&D Leads or Admins can publish products to the company catalogue.' });
+        }
+        const syncRes = await appsScriptPost(url, { action: 'rdSyncProductIntake', secret, email, intake, publishedMenuItems });
+        if (!syncRes.ok) return res.status(400).json({ error: syncRes.error || 'Could not save product onboarding.' });
+        if (intake.projectId) {
+          const proj = (vault.projects || []).find(p => p.id === intake.projectId);
+          if (proj) {
+            proj.linkedIntakeIds = [...new Set([...(proj.linkedIntakeIds || []), intake.id])];
+            proj.updatedAt = new Date().toISOString();
+            await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault }).catch(() => null);
+          }
+        }
+        return res.json({ ok: true, productIntakes: syncRes.productIntakes });
+      }
+    }
     if (action === 'intakeUpload' || action === 'servicePhotoUpload') {
       const canUpload = access.admin || access.warehouse ||
-        (canSee('manufacturing') && ['store','warehouse'].includes(access.role));
+        (canSee('manufacturing') && ['store','warehouse'].includes(access.role)) ||
+        (action === 'intakeUpload' && Boolean(rdCookiePayload));
       if (!(action === 'servicePhotoUpload' ? canSee('sales') : canUpload)) return res.status(403).json({error:'Product onboarding edit access is required.'});
       const folder = process.env.RETINA_PRODUCT_DOCUMENTS_FOLDER_ID;
       if (!folder) return res.status(503).json({error:'Product document storage is not configured. Use an existing document link.'});
@@ -224,7 +678,7 @@ export default async function handler(req,res) {
     }
     if (['crmLoad','crmSave','serviceLoad','serviceSave','productReliability'].includes(action)) {
       const reliability = action === 'productReliability';
-      if (!(reliability ? canSee('manufacturing') : canSee('sales'))) return res.status(403).json({error:'Sales access is required.'});
+      if (!(reliability ? (canSee('manufacturing') || Boolean(rdCookiePayload)) : canSee('sales'))) return res.status(403).json({error:'Sales access is required.'});
       const {RETINA_SCRIPT_URL:url, RETINA_SHARED_SECRET:secret}=process.env;
       if (!url || !secret) return res.status(503).json({error:'Apps Script is not configured.'});
       const {revision,change}=req.body;
@@ -289,8 +743,8 @@ export default async function handler(req,res) {
       return res.json({ ok: true, output });
     }
     if (action === 'enlightenApplicationCatalog') {
-      if (!access.admin && !canSee('manufacturing') && !canSee('sales')) {
-        return res.status(403).json({error:'Manufacturing or Sales access is required.'});
+      if (!access.admin && !canSee('manufacturing') && !canSee('sales') && !rdCookiePayload) {
+        return res.status(403).json({error:'Manufacturing, Sales or R&D access is required.'});
       }
       const pool = getEnlightenPool();
       if (!pool) return res.json({ ok: true, connected: false, fittings: [], applicationImages: [], layout: null, links: [], captions: [] });
