@@ -6,7 +6,8 @@ function retinaSideSheetConfigs_() {
   return [
     { sheetName: 'Retina Previous Purchases', keys: ['previousPurchases'] },
     { sheetName: 'Retina Sales & Billing', keys: ['estimates', 'invoices', 'readyDispatches', 'pickups', 'sales'] },
-    { sheetName: 'Retina Production & Purchase', keys: ['productionSheets', 'productionPurchaseRequests', 'purchaseOrders', 'pendingPurchaseReceipts', 'warehouseFgInbox'] }
+    { sheetName: 'Retina Production & Purchase', keys: ['productionSheets', 'productionPurchaseRequests', 'purchaseOrders', 'pendingPurchaseReceipts', 'warehouseFgInbox'] },
+    { sheetName: 'Retina Product Catalogue', keys: ['productFamilies', 'fittingLinks'] }
   ];
 }
 

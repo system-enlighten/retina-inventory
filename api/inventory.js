@@ -288,6 +288,41 @@ export default async function handler(req,res) {
       const output = buildRetinaOutputFromDocumentation(projectId, projectName, meta, doc, zoneRes.rows.map(r => r.cells));
       return res.json({ ok: true, output });
     }
+    if (action === 'enlightenApplicationCatalog') {
+      if (!access.admin && !canSee('manufacturing') && !canSee('sales')) {
+        return res.status(403).json({error:'Manufacturing or Sales access is required.'});
+      }
+      const pool = getEnlightenPool();
+      if (!pool) return res.json({ ok: true, connected: false, fittings: [], applicationImages: [], layout: null, links: [], captions: [] });
+      try {
+        const [fittingsRes, appImgRes, layoutRes, linksRes, captionsRes] = await Promise.all([
+          pool.query("SELECT cells FROM enlighten_operational.technical_fittings ORDER BY source_row_number NULLS LAST, record_id"),
+          pool.query("SELECT cells FROM enlighten_operational.application_images ORDER BY source_row_number NULLS LAST, record_id"),
+          pool.query("SELECT layout, version FROM enlighten_operational.linear_application_layout WHERE singleton").catch(() => ({ rows: [] })),
+          pool.query("SELECT application_id AS \"applicationId\", fitting_id AS \"fittingId\", product_id AS \"productId\", reference_key AS \"referenceKey\" FROM enlighten_operational.linear_product_links").catch(() => ({ rows: [] })),
+          pool.query("SELECT application_id AS \"applicationId\", caption, code FROM enlighten_operational.linear_application_captions").catch(() => ({ rows: [] }))
+        ]);
+        const fittings = fittingsRes.rows.map(r => {
+          const c = r.cells || {};
+          if (c.dataJson) {
+            try { return JSON.parse(c.dataJson); } catch {}
+          }
+          return c;
+        }).filter(f => f && !f.deleted && (f.id || f.fittingType));
+        const applicationImages = appImgRes.rows.map(r => r.cells).filter(Boolean);
+        return res.json({
+          ok: true,
+          connected: true,
+          fittings,
+          applicationImages,
+          layout: layoutRes.rows[0]?.layout || null,
+          links: linksRes.rows || [],
+          captions: captionsRes.rows || []
+        });
+      } catch (err) {
+        return res.json({ ok: true, connected: false, warning: err.message, fittings: [], applicationImages: [], layout: null, links: [], captions: [] });
+      }
+    }
     const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceGenerate','invoiceEdit', 'invoiceIssue', 'invoiceFollowUp', 'fgCheckIn', 'readyDispatch', 'saveDispatchDetails', 'pickupUpdate', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive', 'purchaseHistoryImport', 'purchaseHistoryLinkSku', 'purchaseHistoryDelete','invoicePayment','salesProjectCreate'].includes(action);
     if(action==='productionLoad' || action==='productionSave' || estimateWrite) {
       const manufacturing=canSee('manufacturing');
