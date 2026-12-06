@@ -274,7 +274,7 @@ export default async function handler(req,res) {
     const canSee=id=>access.departments.includes(id);
     const rdCookiePayload = verifyRdCookie(req, email);
     if(action==='me') return res.json({email,role:employee.Role||employee.role||'Employee',name:profile?.name||email,departments:access.departments});
-    if (['rdStatus','rdBootstrap','rdLogin','rdLogout','rdLoad','rdSaveProject','rdDeleteProject','rdSaveTeam','rdSaveMember','rdSaveIntake'].includes(action)) {
+    if (['rdStatus','rdBootstrap','rdLogin','rdLogout','rdLoad','rdSaveProject','rdDeleteProject','rdSaveTeam','rdSaveMember','rdSaveIntake','adminRdLoad'].includes(action)) {
       if (action === 'rdLogout') {
         setRdCookie(res, '', 0);
         return res.json({ ok: true });
@@ -291,7 +291,72 @@ export default async function handler(req,res) {
       const hasLead = hasEnvCreds || (vault.members || []).some(m => m && m.active !== false && m.role === 'lead');
 
       if (action === 'rdStatus') {
-        const rdCtx = buildRdContext(rdCookiePayload, vault);
+        if (action === 'adminRdLoad') {
+        if (!access.admin) return res.status(403).json({ error: 'Admin access required.' });
+        return res.json({
+          ok: true,
+          isAdmin: true,
+          members: (vault.members || []).map(m => sanitizeRdMember(m, true)),
+          teams: vault.teams || []
+        });
+      }
+
+      if (action === 'rdSaveMember') {
+        if (!access.admin) return res.status(403).json({ error: 'Only Admin can create or manage R&D Member IDs.' });
+        const inputMember = req.body?.member;
+        if (!inputMember || typeof inputMember !== 'object') return res.status(400).json({ error: 'Invalid member payload.' });
+        const existingIdx = inputMember.id ? (vault.members || []).findIndex(m => m.id === inputMember.id) : -1;
+        const existing = existingIdx >= 0 ? vault.members[existingIdx] : null;
+        const memberId = String(inputMember.memberId || existing?.memberId || '').trim().slice(0, 60);
+        const name = String(inputMember.name || '').trim().slice(0, 120);
+        const role = inputMember.role === 'lead' ? 'lead' : 'member';
+        const active = inputMember.active !== false;
+        if (!memberId || !/^[A-Za-z0-9._-]{2,60}$/.test(memberId)) {
+          return res.status(400).json({ error: 'Member ID must be 2-60 characters (letters, numbers, ., _, -).' });
+        }
+        if (!name) return res.status(400).json({ error: 'Enter the team member name.' });
+        if ((vault.members || []).some(m => m.id !== existing?.id && String(m.memberId || '').toLowerCase() === memberId.toLowerCase())) {
+          return res.status(400).json({ error: 'That Member ID is already registered in R&D.' });
+        }
+        const password = String(inputMember.password || '');
+        if (!existing && (password.length < 6 || password.length > 1024)) {
+          return res.status(400).json({ error: 'Set an initial password of at least 6 characters.' });
+        }
+        if (existing && password && (password.length < 6 || password.length > 1024)) {
+          return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+        }
+        const activeLeadsAfter = (vault.members || []).filter(m =>
+          m.id !== existing?.id && m.active !== false && m.role === 'lead').length + (active && role === 'lead' ? 1 : 0);
+        if (!hasEnvCreds && activeLeadsAfter < 1) {
+          return res.status(400).json({ error: 'Keep at least one active R&D Lead account.' });
+        }
+        const creds = password ? hashRdPassword(password) : { salt: existing.salt, hash: existing.hash };
+        const teamIds = [...new Set((Array.isArray(inputMember.teamIds) ? inputMember.teamIds : []).map(String).filter(Boolean))];
+        const saved = {
+          id: existing ? existing.id : ('rdm_' + crypto.randomUUID()),
+          memberId,
+          name,
+          role,
+          teamIds,
+          salt: creds.salt,
+          hash: creds.hash,
+          active,
+          createdAt: existing?.createdAt || new Date().toISOString()
+        };
+        if (existingIdx >= 0) vault.members[existingIdx] = saved;
+        else (vault.members ||= []).push(saved);
+        for (const t of (vault.teams || [])) {
+          const set = new Set(Array.isArray(t.memberIds) ? t.memberIds : []);
+          if (teamIds.includes(t.id)) set.add(saved.id);
+          else set.delete(saved.id);
+          t.memberIds = [...set];
+        }
+        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+        if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not save R&D member.' });
+        return res.json({ ok: true, revision: saveRes.revision, member: sanitizeRdMember(saved, true) });
+      }
+
+      const rdCtx = buildRdContext(rdCookiePayload, vault);
         return res.json({
           ok: true,
           authenticated: Boolean(rdCtx),
@@ -353,6 +418,71 @@ export default async function handler(req,res) {
         return res.json({ ok: true, authenticated: true, member: sanitizeRdMember(found, found.role === 'lead') });
       }
 
+      if (action === 'adminRdLoad') {
+        if (!access.admin) return res.status(403).json({ error: 'Admin access required.' });
+        return res.json({
+          ok: true,
+          isAdmin: true,
+          members: (vault.members || []).map(m => sanitizeRdMember(m, true)),
+          teams: vault.teams || []
+        });
+      }
+
+      if (action === 'rdSaveMember') {
+        if (!access.admin) return res.status(403).json({ error: 'Only Admin can create or manage R&D Member IDs.' });
+        const inputMember = req.body?.member;
+        if (!inputMember || typeof inputMember !== 'object') return res.status(400).json({ error: 'Invalid member payload.' });
+        const existingIdx = inputMember.id ? (vault.members || []).findIndex(m => m.id === inputMember.id) : -1;
+        const existing = existingIdx >= 0 ? vault.members[existingIdx] : null;
+        const memberId = String(inputMember.memberId || existing?.memberId || '').trim().slice(0, 60);
+        const name = String(inputMember.name || '').trim().slice(0, 120);
+        const role = inputMember.role === 'lead' ? 'lead' : 'member';
+        const active = inputMember.active !== false;
+        if (!memberId || !/^[A-Za-z0-9._-]{2,60}$/.test(memberId)) {
+          return res.status(400).json({ error: 'Member ID must be 2-60 characters (letters, numbers, ., _, -).' });
+        }
+        if (!name) return res.status(400).json({ error: 'Enter the team member name.' });
+        if ((vault.members || []).some(m => m.id !== existing?.id && String(m.memberId || '').toLowerCase() === memberId.toLowerCase())) {
+          return res.status(400).json({ error: 'That Member ID is already registered in R&D.' });
+        }
+        const password = String(inputMember.password || '');
+        if (!existing && (password.length < 6 || password.length > 1024)) {
+          return res.status(400).json({ error: 'Set an initial password of at least 6 characters.' });
+        }
+        if (existing && password && (password.length < 6 || password.length > 1024)) {
+          return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+        }
+        const activeLeadsAfter = (vault.members || []).filter(m =>
+          m.id !== existing?.id && m.active !== false && m.role === 'lead').length + (active && role === 'lead' ? 1 : 0);
+        if (!hasEnvCreds && activeLeadsAfter < 1) {
+          return res.status(400).json({ error: 'Keep at least one active R&D Lead account.' });
+        }
+        const creds = password ? hashRdPassword(password) : { salt: existing.salt, hash: existing.hash };
+        const teamIds = [...new Set((Array.isArray(inputMember.teamIds) ? inputMember.teamIds : []).map(String).filter(Boolean))];
+        const saved = {
+          id: existing ? existing.id : ('rdm_' + crypto.randomUUID()),
+          memberId,
+          name,
+          role,
+          teamIds,
+          salt: creds.salt,
+          hash: creds.hash,
+          active,
+          createdAt: existing?.createdAt || new Date().toISOString()
+        };
+        if (existingIdx >= 0) vault.members[existingIdx] = saved;
+        else (vault.members ||= []).push(saved);
+        for (const t of (vault.teams || [])) {
+          const set = new Set(Array.isArray(t.memberIds) ? t.memberIds : []);
+          if (teamIds.includes(t.id)) set.add(saved.id);
+          else set.delete(saved.id);
+          t.memberIds = [...set];
+        }
+        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+        if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not save R&D member.' });
+        return res.json({ ok: true, revision: saveRes.revision, member: sanitizeRdMember(saved, true) });
+      }
+
       const rdCtx = buildRdContext(rdCookiePayload, vault);
       if (!rdCtx) return res.status(401).json({ error: 'R&D sign-in required. Click WORKSPACE INDEX to authenticate.' });
       const lead = isRdLead(rdCtx);
@@ -399,6 +529,7 @@ export default async function handler(req,res) {
           revision: vaultRevision,
           me: sanitizeRdMember(rdCtx.member, lead),
           isLead: lead,
+          isAdmin: Boolean(access.admin),
           projects: visibleProjects,
           teams: visibleTeams,
           members: visibleMembers,
@@ -533,61 +664,6 @@ export default async function handler(req,res) {
         const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
         if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not save team.' });
         return res.json({ ok: true, revision: saveRes.revision, team });
-      }
-
-      if (action === 'rdSaveMember') {
-        if (!lead) return res.status(403).json({ error: 'Only R&D Leads can manage R&D member credentials.' });
-        const inputMember = req.body?.member;
-        if (!inputMember || typeof inputMember !== 'object') return res.status(400).json({ error: 'Invalid member payload.' });
-        const existingIdx = inputMember.id ? (vault.members || []).findIndex(m => m.id === inputMember.id) : -1;
-        const existing = existingIdx >= 0 ? vault.members[existingIdx] : null;
-        const memberId = String(inputMember.memberId || existing?.memberId || '').trim().slice(0, 60);
-        const name = String(inputMember.name || '').trim().slice(0, 120);
-        const role = inputMember.role === 'lead' ? 'lead' : 'member';
-        const active = inputMember.active !== false;
-        if (!memberId || !/^[A-Za-z0-9._-]{2,60}$/.test(memberId)) {
-          return res.status(400).json({ error: 'Member ID must be 2-60 characters (letters, numbers, ., _, -).' });
-        }
-        if (!name) return res.status(400).json({ error: 'Enter the team member name.' });
-        if ((vault.members || []).some(m => m.id !== existing?.id && String(m.memberId || '').toLowerCase() === memberId.toLowerCase())) {
-          return res.status(400).json({ error: 'That Member ID is already registered in R&D.' });
-        }
-        const password = String(inputMember.password || '');
-        if (!existing && (password.length < 6 || password.length > 1024)) {
-          return res.status(400).json({ error: 'Set an initial password of at least 6 characters.' });
-        }
-        if (existing && password && (password.length < 6 || password.length > 1024)) {
-          return res.status(400).json({ error: 'New password must be at least 6 characters.' });
-        }
-        const activeLeadsAfter = (vault.members || []).filter(m =>
-          m.id !== existing?.id && m.active !== false && m.role === 'lead').length + (active && role === 'lead' ? 1 : 0);
-        if (!hasEnvCreds && activeLeadsAfter < 1) {
-          return res.status(400).json({ error: 'Keep at least one active R&D Lead account.' });
-        }
-        const creds = password ? hashRdPassword(password) : { salt: existing.salt, hash: existing.hash };
-        const teamIds = [...new Set((Array.isArray(inputMember.teamIds) ? inputMember.teamIds : []).map(String).filter(Boolean))];
-        const saved = {
-          id: existing ? existing.id : ('rdm_' + crypto.randomUUID()),
-          memberId,
-          name,
-          role,
-          teamIds,
-          salt: creds.salt,
-          hash: creds.hash,
-          active,
-          createdAt: existing?.createdAt || new Date().toISOString()
-        };
-        if (existingIdx >= 0) vault.members[existingIdx] = saved;
-        else (vault.members ||= []).push(saved);
-        for (const t of (vault.teams || [])) {
-          const set = new Set(Array.isArray(t.memberIds) ? t.memberIds : []);
-          if (teamIds.includes(t.id)) set.add(saved.id);
-          else set.delete(saved.id);
-          t.memberIds = [...set];
-        }
-        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
-        if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not save R&D member.' });
-        return res.json({ ok: true, revision: saveRes.revision, member: sanitizeRdMember(saved, true) });
       }
 
       if (action === 'rdSaveIntake') {

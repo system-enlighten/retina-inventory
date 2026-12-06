@@ -643,9 +643,11 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
     .family-section h3{margin:0 0 8px}
     .family-grid-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
     .family-badge-strip{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
-    .workspace-index-trigger{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer}
-    .workspace-index-trigger:hover{text-decoration:underline;text-underline-offset:3px}
-    .workspace-index-trigger:focus-visible{outline:2px solid #16283a;outline-offset:2px}
+    .workspace-index-trigger{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;text-decoration:none}
+    .workspace-index-trigger:hover,.workspace-index-trigger:focus-visible{text-decoration:none;outline:none}
+    dialog.rd-login-modal{position:relative;padding:28px 24px 22px;max-width:380px}
+    .rd-login-close{position:absolute;top:10px;right:12px;background:none;border:0;font-size:22px;line-height:1;cursor:pointer;color:var(--ink);padding:4px 6px}
+    .rd-login-close:hover{opacity:.7}
     .rd-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border:1px solid var(--rule);background:#fbf8ef;margin-bottom:14px}
     .rd-project-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:10px;margin-bottom:14px}
     .rd-project-card{display:flex;flex-direction:column;gap:8px;padding:14px;border:1px solid var(--rule);background:#fff;cursor:pointer;text-align:left}
@@ -1003,12 +1005,7 @@ function mountRegister(root) {
 
   const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Sales Analysis", "Sales POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "Maintenance & After-Sales", "Bills", "Product Onboarding", "Purchase Orders", "General Purchase Requests", "Product Reliability", "R&D Projects", "Teams & Access"];
   const manufacturingNavigation = [
-    {page:7,label:"Workshop",children:[
-      {page:7,label:"Workbenches"},
-      {page:13,label:"Production Sheets"},
-      {page:16,label:"Production Purchases"},
-      {page:5,label:"Dispatch Register"}
-    ]},
+    {page:7,label:"Workshop"},
     {page:1,label:"Inventory"},
     {page:2,label:"Database"},
     {page:12,label:"Teams & Tasks"}
@@ -1631,13 +1628,26 @@ function mountRegister(root) {
     delete estimate.productionUpload;
   }
 
+  let inventoryTab = "products";
+  function workshopSubTabsNav() {
+    if (department?.id !== "manufacturing") return "";
+    const tabs = [
+      [7, "Workbenches"],
+      [13, "Production Sheets"],
+      [16, "Production Purchases"],
+      [5, "Dispatch Register"]
+    ];
+    return `<nav class="matrix-subtabs" aria-label="Workshop views">${tabs.map(([id, label]) =>
+      `<button type="button" class="tab" data-action="page" data-id="${id}" aria-pressed="${page === id}">${esc(label)}</button>`).join("")}</nav>`;
+  }
+
   function productionSheetsPage() {
     const sheets = (db.productionSheets || []).filter(sheet => (sheet.kind === "Linear" ? "Linear" : "Basic") === productionKind);
     const reviews = (db.estimates || []).filter(estimate => estimate.productionUpload);
     const releasedOrders = (db.estimates || []).filter(estimate => estimate.payment &&
       !(db.productionSheets || []).some(sheet => sheet.estimateId === estimate.id && sheet.status !== "Draft"));
     const tabs = ["Basic","Linear"].map(kind => btn(kind + " Production Sheet","production-kind",kind,productionKind === kind ? "primary" : "")).join("");
-    return stockOrdersPanel("Production") + heading("", "Production Sheets", "Transfer technical tables from Enlighten, map Retina codes, verify multi-level BOM stock, and assign workbenches.",
+    return workshopSubTabsNav() + stockOrdersPanel("Production") + heading("", "Production Sheets", "Transfer technical tables from Enlighten, map Retina codes, verify multi-level BOM stock, and assign workbenches.",
       canWrite ? btn("Pull from Enlighten","enlighten-pull-order",releasedOrders[0]?.id || "","primary") + " " + btn("Upload Enlighten Output","production-upload","","") : "") +
       (releasedOrders.length ? panel("", "Released Sales Orders · Ready for Technical Transfer",
         grid(["Sales order","Project","Advance received","Enlighten transfer","Actions"], releasedOrders.map(estimate => {
@@ -1795,7 +1805,7 @@ function mountRegister(root) {
       }
       return draft.status || "Requested";
     };
-    return heading("", "Production Purchases", "Shortage purchase requests raised from multi-level BOM checks on production sheets.") + stockOrdersPanel("Purchase") +
+    return (department?.id === "manufacturing" ? workshopSubTabsNav() : "") + heading("", "Production Purchases", "Shortage purchase requests raised from multi-level BOM checks on production sheets.") + stockOrdersPanel("Purchase") +
       (requests.length ? requests.slice().reverse().map(draft => {
         const po = draft.poId ? orders.find(o => o.id === draft.poId) : orders.find(o => (o.prRefs || []).includes(draft.ref));
         const st = statusFor(draft, po);
@@ -1886,13 +1896,54 @@ function mountRegister(root) {
     }
   }
 
+  const adminRdState = { loaded: false, loading: false, error: "", members: [], teams: [] };
+  async function loadAdminRdAccess() {
+    if (!canSeed || adminRdState.loading) return;
+    adminRdState.loading = true;
+    adminRdState.error = "";
+    try {
+      const res = await productionRequest("adminRdLoad");
+      adminRdState.members = res.members || [];
+      adminRdState.teams = res.teams || [];
+      adminRdState.loaded = true;
+    } catch (err) {
+      adminRdState.error = err.message;
+    } finally {
+      adminRdState.loading = false;
+      if (page === 12 && !directoryOpen) render();
+    }
+  }
+
   function manufacturingTeam() {
+    if (canSeed && !adminRdState.loaded && !adminRdState.loading) loadAdminRdAccess();
     const engineers = db.engineers || [];
     const punches = db.engineerAttendance || [];
     const tasks = (db.productionSheets || []).filter(sheet => sheet.status !== "Dispatched");
+    let adminRdPanel = "";
+    if (canSeed) {
+      const members = adminRdState.members || [];
+      const teams = adminRdState.teams || [];
+      const teamLabel = id => find(teams, id)?.name || id;
+      const memberRows = members.map(m => `<tr><th scope="row">${esc(m.memberId)}</th><td>${esc(m.name)}</td>
+        <td>${m.role === "lead" ? "R&D Lead" : "Team Member"}</td>
+        <td>${(m.teamIds || []).map(tid => esc(teamLabel(tid))).join(", ") || "—"}</td>
+        <td>${m.active !== false ? "Active" : "Suspended"}</td>
+        <td>${btn("Edit / Password", "rd-admin-member-edit", m.id, "mini")}</td></tr>`).join("");
+      const addLabel = members.length === 0 ? "+ Create Initial R&D Lead" : "+ Add R&D Member ID";
+      adminRdPanel = panel("", "R&D Workspace Access (Admin Only)",
+        `<div class="row between" style="margin-bottom:8px">
+          <p class="muted" style="margin:0">Only Admin can create or reset login IDs &amp; passwords for the hidden R&amp;D workspace.</p>
+          <div class="row">${btn(addLabel, "rd-admin-member-edit", "", "primary")}${btn("Refresh", "rd-admin-reload", "", "mini")}</div>
+        </div>` +
+        (adminRdState.error ? `<p class="error">${esc(adminRdState.error)}</p>` :
+          !adminRdState.loaded ? loadingMessage("Loading R&D credentials…") :
+          memberRows ? grid(["R&D Member ID", "Name", "Role", "Assigned Teams", "Status", ""], memberRows) :
+          empty("No R&D Lead or Member IDs created yet. Click + Create Initial R&D Lead above.")));
+    }
     return heading("", "Teams & Tasks", "Manage manufacturing engineers, production assignments, and daily attendance.",
       `<div class="row">${canWrite ? btn("+ Add Engineer", "engineer-add", "", "primary") : ""}${btn("System Settings", "system-settings")}</div>`) +
       attendanceCard(engineers) +
+      adminRdPanel +
       panel("", "Engineers", engineers.length ? grid(["Name", "Role"], engineers.map(engineer =>
         `<tr><th scope="row">${esc(engineer.name)}</th><td>${esc(engineer.role)}</td></tr>`).join("")) : empty("No engineers added yet.")) +
       panel("", "Attendance register", input("engineer-attendance-date", "Date", attendanceDate, "date", "required") +
@@ -1944,7 +1995,7 @@ function mountRegister(root) {
         ${current.materialIssue ? btn("Material challan · " + current.materialIssue.ref,"material-challan",current.materialIssue.id,"mini") : ""}` :
         empty("Assign the next ready sheet from Up for Production.") + kotControls(current));
 
-    return heading("", "Workshop", "Released sales orders run oldest first within each priority. Assign production sheets to benches and manage active builds.") +
+    return workshopSubTabsNav() + heading("", "Workshop", "Released sales orders run oldest first within each priority. Assign production sheets to benches and manage active builds.") +
       productionQueue() +
       `<div class="split"><div>${panel("", "Workbenches", plan, "plan")}${panel("", "Projects", projectPlan, "plan")}</div>
       ${panel("01C", esc(project?.name || current?.name || "Current Station Check"),
@@ -3050,20 +3101,38 @@ function mountRegister(root) {
 
     const movements = [...db.activity].reverse().map(a => `<tr><td>${esc(a.date)}</td><td>${esc(a.name)}</td><td>${a.qty > 0 ? "+" : ""}${a.qty} ${esc(a.unit)}</td><td>${esc(a.reason)}</td><td>${esc(a.location)}</td></tr>`).join("");
 
+    const pendingCheckinCount = (db.pendingPurchaseReceipts || []).length + (db.warehouseFgInbox || []).length + receiptDrafts.size;
+    const invTabs = [
+      ["products", `Products · Check Out`],
+      ["actual", `Actual Stock`],
+      ["checkin", `Check-In${pendingCheckinCount ? " (" + pendingCheckinCount + ")" : ""}`],
+      ["storage", `Storage & Batches`],
+      ["capacity", `Build Capacity`]
+    ];
+    const invNav = `<nav class="matrix-subtabs" aria-label="Inventory sections">${invTabs.map(([id, label]) =>
+      `<button type="button" class="tab" data-action="inventory-tab" data-id="${id}" aria-pressed="${inventoryTab === id}">${esc(label)}</button>`).join("")}</nav>`;
+
+    let invBody = "";
+    if (inventoryTab === "actual") {
+      invBody = actualStockPanel();
+    } else if (inventoryTab === "checkin") {
+      invBody = purchaseReceiptGrid() + warehouseFgInboxPanel() + pickupsPanel();
+    } else if (inventoryTab === "storage") {
+      invBody = panel("02B", "Storage Map & Named Racks", storageMap(active)) +
+        panel("02D", "Batch and Storage Location Register", `<p class="muted">Click any rack shelf above to isolate batches stored in that location.</p><div class="row">${Object.keys(lists).map(f => btn(f + " (" + lists[f].length + ")", "filter", f, f === filter ? "active mini" : "mini")).join("")}</div>` +
+          (storageFilter ? `<div class="row shelf-filter"><span class="draft">Filtered Shelf / ${esc(JSON.parse(storageFilter).join(" · "))}</span>${btn("Clear shelf filter", "storage", "", "mini")}</div>` : "") +
+          (batches ? grid(["Component / SKU", "Balance", "Received", "Storage Bay & Shelf", "Actions"], batches) : empty("No batches in this view."))) +
+        panel("02E", "Stock Movements & Dispatch Deductions", movements ? grid(["Date", "Component", "Change", "Reason", "Storage Location"], movements) : empty("Purchases, assemblies and dispatch write-offs will appear here."));
+    } else if (inventoryTab === "capacity") {
+      invBody = panel("02C", "Production Build Capacity", capacityCards(capacities));
+    } else {
+      invBody = panel("02A", "Products", productCards([...ingredients.filter(item => item.group !== "Assembled"), ...legacyCards(ingredients, true), ...assembled])) +
+        stockOrdersPanel();
+    }
+
     return heading("02 / Stockroom & Storage map", "Component inventory", "Track raw housings, LEDs, drivers, lenses, and hardware locations across named racks.", (canWrite ? btn("Cart (" + stockCart.size + ")", "stock-cart", "", "primary") : "") + (canReceive ? btn("+ Receive Purchase", "receive") : "")) +
       stats([["Luminaires buildable", capacities.filter(c => c.portions > 0).length], ["Low-stock alerts", low], ["Total Batches", active.length], ["Components listed", db.ingredients.length]]) +
-      purchaseReceiptGrid() +
-      actualStockPanel() +
-      warehouseFgInboxPanel() +
-      pickupsPanel() +
-      panel("02A", "Products", productCards([...ingredients.filter(item => item.group !== "Assembled"), ...legacyCards(ingredients, true), ...assembled])) +
-      stockOrdersPanel() +
-      panel("02B", "Storage Map & Named Racks", storageMap(active)) +
-      panel("02C", "Production Build Capacity", capacityCards(capacities)) +
-      panel("02D", "Batch and Storage Location Register", `<p class="muted">Click any rack shelf above to isolate batches stored in that location.</p><div class="row">${Object.keys(lists).map(f => btn(f + " (" + lists[f].length + ")", "filter", f, f === filter ? "active mini" : "mini")).join("")}</div>` +
-        (storageFilter ? `<div class="row shelf-filter"><span class="draft">Filtered Shelf / ${esc(JSON.parse(storageFilter).join(" · "))}</span>${btn("Clear shelf filter", "storage", "", "mini")}</div>` : "") +
-        (batches ? grid(["Component / SKU", "Balance", "Received", "Storage Bay & Shelf", "Actions"], batches) : empty("No batches in this view."))) +
-      panel("02E", "Stock Movements & Dispatch Deductions", movements ? grid(["Date", "Component", "Change", "Reason", "Storage Location"], movements) : empty("Purchases, assemblies and dispatch write-offs will appear here."));
+      invNav + invBody;
   }
 
   // Recipe Reference
@@ -3311,14 +3380,14 @@ function mountRegister(root) {
   const rdDocTypes = ["CAD / STEP", "Circuit / Schematic", "Photometry (IES/LDT)", "Prototype Photo", "Test Report", "Datasheet", "Other"];
   const rdState = {
     loaded: false, loading: false, error: "", revision: 0,
-    me: null, isLead: false,
+    me: null, isLead: false, isAdmin: false,
     projects: [], teams: [], members: [], productIntakes: [], ingredients: [],
     selectedProjectId: null, projectTab: "overview", stageFilter: "All", query: ""
   };
   function resetRdState() {
     Object.assign(rdState, {
       loaded: false, loading: false, error: "", revision: 0,
-      me: null, isLead: false,
+      me: null, isLead: false, isAdmin: false,
       projects: [], teams: [], members: [], productIntakes: [], ingredients: [],
       selectedProjectId: null, projectTab: "overview", stageFilter: "All", query: ""
     });
@@ -3333,6 +3402,7 @@ function mountRegister(root) {
       rdState.revision = result.revision || 0;
       rdState.me = result.me || null;
       rdState.isLead = Boolean(result.isLead);
+      rdState.isAdmin = Boolean(result.isAdmin);
       rdState.projects = result.projects || [];
       rdState.teams = result.teams || [];
       rdState.members = result.members || [];
@@ -3638,17 +3708,17 @@ function mountRegister(root) {
       <td>${m.role === "lead" ? "R&D Lead" : "Engineer / Member"}</td>
       <td>${(m.teamIds || []).map(tid => `<span class="rd-chip">${esc(rdTeamName(tid))}</span>`).join(" ") || "—"}</td>
       <td>${m.active !== false ? "Active" : "Suspended"}</td>
-      <td>${btn("Edit / Password", "rd-member-edit", m.id, "mini")}</td></tr>`).join("");
+      <td>${rdState.isAdmin ? btn("Edit / Password", "rd-member-edit", m.id, "mini") : ""}</td></tr>`).join("");
     const matrixRows = projects.map(p => {
       const collabs = rdProjectCollaborators(p);
       return `<tr><th scope="row">${esc(p.code)} · ${esc(p.name)}</th><td>${esc(p.stage)}</td>
         <td>${(p.teamIds || []).map(tid => `<span class="rd-chip">${esc(rdTeamName(tid))}</span>`).join(" ") || "Leads only"}</td>
         <td>${collabs.map(m => esc(m.name + " (" + m.memberId + ")")).join(", ") || "Leads only"}</td></tr>`;
     }).join("");
-    return heading("", "Teams & Access", "Create R&D teams, issue Member IDs & Passwords, and isolate projects across teams.",
+    return heading("", "Teams & Access", "Organize R&D teams and isolate projects across teams.",
       `<div class="row">
         ${btn("+ Create Team", "rd-team-edit", "", "primary")}
-        ${btn("+ Add R&D Member", "rd-member-edit", "", "primary")}
+        ${rdState.isAdmin ? btn("+ Add R&D Member", "rd-member-edit", "", "primary") : ""}
         ${btn("Lock & Exit R&D", "rd-logout")}
       </div>`) +
       panel("", "R&D Teams", teamRows ? grid(["Team & Focus", "Assigned Members", "Assigned Projects", ""], teamRows) : empty("No R&D teams created yet. Create teams so groups can collaborate on shared or separate projects.")) +
@@ -4816,7 +4886,7 @@ function mountRegister(root) {
         }).join(" ") : "—"}</td><td>${s.jobType === "Direct stock dispatch" ? btn("Delivery challan","direct-challan",s.id,"mini") : inv ? btn(inv.status === "Issued" ? "View invoice" : "Draft invoice","dispatch-invoice",inv.id,"mini") : "—"}</td></tr>`;
     }).join("");
 
-    return heading("06 / Dispatches & Job history", "Dispatches log", "Warehouse FG check-ins, Accounts tax invoicing, Sales payment follow-ups, auto Pickup Requests, and dispatch history.") +
+    return (department?.id === "manufacturing" ? workshopSubTabsNav() : "") + heading("06 / Dispatches & Job history", "Dispatches log", "Warehouse FG check-ins, Accounts tax invoicing, Sales payment follow-ups, auto Pickup Requests, and dispatch history.") +
       stats([["Total Dispatched", money(totalDispatched)], ["Total Orders", db.sales.length], ["Luminaire Units Built", totalUnits], ["Currency", db.currency]]) +
       warehouseFgInboxPanel() +
       readyDispatchPanel() +
@@ -4887,7 +4957,7 @@ function mountRegister(root) {
     if (!allowedDepartments.length) return `<h1>Departments</h1><p>Your account has no department assigned.</p>`;
 
     return `<section class="department-directory">
-      <header><span>RETINA / <button type="button" class="workspace-index-trigger" data-action="rd-entry" title="R&amp;D Workspace">WORKSPACE INDEX</button></span><h1>Choose a department</h1><p>Open the workspace you want to work in.</p></header>
+      <header><span>RETINA / <button type="button" class="workspace-index-trigger" data-action="rd-entry">WORKSPACE INDEX</button></span><h1>Choose a department</h1><p>Open the workspace you want to work in.</p></header>
       <div class="department-grid">
         ${allowedDepartments.map((item, index) => `<button type="button" class="department-card" data-action="department-select" data-id="${item.id}">
           <span class="department-number">${String(index+1).padStart(2,"0")} / ${item.id.toUpperCase()}</span>
@@ -4917,7 +4987,9 @@ function mountRegister(root) {
       : department?.id === "rnd" ? rdNavigation
       : department?.id === "sales" ? salesNavigation : null;
     $("nav").innerHTML = groupedNav ? groupedNav.map(section => {
-      const active = section.page === page || section.children?.some(child => child.page === page);
+      const active = section.page === page ||
+        section.children?.some(child => child.page === page) ||
+        (department.id === "manufacturing" && section.page === 7 && [7,13,16,5].includes(page));
       if (!section.children) return navButton(section,section.label,false,active || department.id === "manufacturing" && section.page === 2 && page === 3);
       return navButton(section,section.label,false,department.id === "sales" && page === section.page) +
         (active ? `<div class="manufacturing-subtabs">${section.children.map(child => navButton(child,child.label,true)).join("")}</div>` : "");
@@ -7080,10 +7152,15 @@ function mountRegister(root) {
         supplier:previous?.supplier || "",invoice:previous?.invoice || "",invoiceDate:previous?.invoiceDate || "",
         room:previous?.room || "",shelf:previous?.shelf || ""});
       page = 1;
+      inventoryTab = "checkin";
       render();
       const row = root.querySelector('[data-receipt-row="' + key + '"]');
       row?.scrollIntoView({block:"nearest"});
       row?.querySelector("input")?.focus({preventScroll:true});
+    },
+    "inventory-tab": id => {
+      inventoryTab = ["products","actual","checkin","storage","capacity"].includes(id) ? id : "products";
+      render();
     },
     "general-request-new": () => {
       if (!canRequest) return;
@@ -7746,47 +7823,76 @@ function mountRegister(root) {
     },
 
     "rd-entry": async () => {
-      note("Checking R&D access…");
       try {
         const status = await productionRequest("rdStatus");
-        note("");
         if (status.authenticated) {
           enterRdDepartment(status.member);
           return;
         }
-        modal("R&D Workspace · Confidential Sign In",
-          `<p class="muted">Enter your dedicated R&amp;D Member ID and Password to access confidential product development.</p>` +
-          input("memberId", "R&D Member ID", "", "text", "required autocomplete='username'") +
-          input("password", "Password", "", "password", "required autocomplete='current-password'") +
-          (status.bootstrapAllowed ? `<div style="margin-top:8px">${btn("First-time Setup: Create Initial R&D Lead", "rd-bootstrap-open", "", "mini")}</div>` : ""),
-          async form => {
+        const dialog = $("dialog");
+        dialog.className = "rd-login-modal";
+        dialog.innerHTML = `<button type="button" class="rd-login-close" data-action="close" aria-label="Close">×</button>
+          <form>
+            ${input("memberId", "R&D Member ID", "", "text", "required autocomplete='username' autofocus")}
+            ${input("password", "Password", "", "password", "required autocomplete='current-password'")}
+            <p class="error" role="alert"></p>
+            <div class="row form-actions"><button class="btn primary" type="submit">Login</button></div>
+          </form>`;
+        dialog.querySelector("form").onsubmit = async e => {
+          e.preventDefault();
+          const form = e.currentTarget, button = form.querySelector("[type=submit]");
+          button.disabled = true;
+          form.querySelector(".error").textContent = "";
+          try {
+            const fd = new FormData(form);
             const res = await productionRequest("rdLogin", {
-              memberId: required(form, "memberId"),
-              password: String(form.get("password") || "")
+              memberId: required(fd, "memberId"),
+              password: String(fd.get("password") || "")
             });
-            return () => enterRdDepartment(res.member);
-          }, "Unlock R&D Workspace");
+            dialog.close();
+            enterRdDepartment(res.member);
+          } catch (error) {
+            form.querySelector(".error").textContent = error.message;
+          } finally {
+            button.disabled = false;
+          }
+        };
+        if (!dialog.open) dialog.showModal();
       } catch (error) {
         note(error.message);
       }
     },
-    "rd-bootstrap-open": () => {
-      modal("Initialize First R&D Lead",
-        `<p>Create the initial R&amp;D Lead ID and Password. Once initialized, this Lead can create R&amp;D teams and additional member accounts inside R&amp;D.</p>` +
-        input("memberId", "R&D Lead ID", "RD-LEAD-01", "text", "required pattern='[A-Za-z0-9._-]{2,60}' maxlength='60'") +
-        input("name", "Full Name", "", "text", "required maxlength='120'") +
-        input("password", "Password (min 6 characters)", "", "password", "required minlength='6' autocomplete='new-password'") +
-        input("confirmPassword", "Confirm Password", "", "password", "required minlength='6' autocomplete='new-password'"),
+    "rd-admin-reload": () => loadAdminRdAccess(),
+    "rd-admin-member-edit": id => {
+      if (!canSeed) return;
+      const existing = id ? find(adminRdState.members, id) : null;
+      const isInitialLead = !existing && (adminRdState.members || []).length === 0;
+      const teamBoxes = (adminRdState.teams || []).map(t => {
+        const checked = existing?.teamIds?.includes(t.id) ? "checked" : "";
+        return `<label><input type="checkbox" name="teamIds" value="${esc(t.id)}" ${checked}> ${esc(t.name)}</label>`;
+      }).join("");
+      modal(existing ? `Edit R&D Member · ${existing.memberId}` : (isInitialLead ? "Create Initial R&D Lead" : "Add R&D Member ID"),
+        input("memberId", "R&D Member ID", existing?.memberId || (isInitialLead ? "RD-LEAD-01" : ""), "text", "required pattern='[A-Za-z0-9._-]{2,60}' maxlength='60'") +
+        input("name", "Full Name", existing?.name || "", "text", "required maxlength='120'") +
+        options("role", "R&D Role", [["lead", "R&D Lead (sees all projects & manages teams)"], ["member", "Team Member (sees assigned projects only)"]], existing?.role || (isInitialLead ? "lead" : "member")) +
+        input("password", existing ? "Reset Password (leave blank to keep existing)" : "Password (min 6 characters)", "", "password", existing ? "minlength='6' autocomplete='new-password'" : "required minlength='6' autocomplete='new-password'") +
+        options("active", "Account Status", [["true", "Active"], ["false", "Suspended"]], existing?.active === false ? "false" : "true") +
+        (teamBoxes ? `<div><strong>Assign to R&amp;D Teams</strong><div class="rd-check-list">${teamBoxes}</div></div>` : ""),
         async form => {
-          const password = String(form.get("password") || "");
-          if (password !== String(form.get("confirmPassword") || "")) throw Error("Passwords do not match.");
-          const res = await productionRequest("rdBootstrap", {
-            memberId: required(form, "memberId"),
-            name: required(form, "name"),
-            password
+          await productionRequest("rdSaveMember", {
+            member: {
+              id: existing?.id,
+              memberId: required(form, "memberId"),
+              name: required(form, "name"),
+              role: required(form, "role"),
+              password: String(form.get("password") || ""),
+              active: read(form, "active") !== "false",
+              teamIds: form.getAll("teamIds")
+            }
           });
-          return () => enterRdDepartment(res.member);
-        }, "Create R&D Lead & Enter");
+          adminRdState.loaded = false;
+          await loadAdminRdAccess();
+        }, existing ? "Save R&D Member" : (isInitialLead ? "Create R&D Lead" : "Create Member ID"));
     },
     "rd-logout": async () => {
       await productionRequest("rdLogout").catch(() => null);
@@ -8023,7 +8129,7 @@ function mountRegister(root) {
       }, "Delete");
     },
     "rd-member-edit": id => {
-      if (!rdState.isLead) return;
+      if (!rdState.isAdmin) return;
       const existing = id ? find(rdState.members, id) : null;
       const teamBoxes = (rdState.teams || []).map(t => {
         const checked = existing?.teamIds?.includes(t.id) ? "checked" : "";
