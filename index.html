@@ -469,9 +469,12 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
 .crm-lead small,.crm-history small{display:block;color:#465d68;margin-top:5px}
 .crm-lead[aria-pressed=true]{background:#e4ece9;box-shadow:inset 3px 0 var(--rust)}
 .crm-timeline{display:flex;flex-wrap:wrap;gap:6px 9px;padding:0;list-style:none}
-.crm-timeline li{padding:6px 9px;border:1px solid #c9d2cf}
+.crm-timeline li{padding:0;border:1px solid #c9d2cf}
 .crm-timeline li.visited{background:#e5ece8}
 .crm-timeline li[aria-current]{color:white;background:var(--ink);font-weight:bold}
+.crm-stage-btn{background:transparent;border:0;color:inherit;font:inherit;padding:6px 10px;cursor:pointer;display:block;width:100%;text-align:left}
+.crm-stage-btn:disabled{cursor:default}
+.crm-timeline li:not([aria-current]) .crm-stage-btn:hover{background:#dce6e3}
 .crm-details,.crm-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .crm-details{margin-top:20px}
 .crm-details dt{font-weight:700;font-size:.8rem}

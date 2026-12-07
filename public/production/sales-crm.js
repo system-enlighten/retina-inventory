@@ -70,19 +70,26 @@ window.createRetinaCrm = function ({esc, btn, panel, empty, grid, stats, heading
   let tariffSaved = false;
   function leadDetail(lead) {
     const visited = new Set(lead.history.filter(item=>item.type==='Stage changed').map(item=>item.previous || item.note.split(' → ')[0]));
-    const stagesHtml = stages.map(stage=>`<li ${stage===lead.stage?'aria-current="step"':visited.has(stage)?'class="visited"':''}>${esc(stage)}</li>`).join('');
+    const stagesHtml = stages.map(stage => {
+      const cls = stage === lead.stage ? 'aria-current="step"' : visited.has(stage) ? 'class="visited"' : '';
+      return `<li ${cls}><button type="button" class="crm-stage-btn" data-action="crm-stage-set" data-id="${esc(lead.id + '|' + stage)}" ${stage === lead.stage ? 'disabled' : ''}>${esc(stage)}</button></li>`;
+    }).join('');
     const person = data.accounts.find(account=>account.id===lead.accountId);
     const estimates = linkedEstimates(lead);
     const detailFields = [['Captured',lead.createdAt && captureTime(lead.createdAt)],['Area',lead.area],['House / plot no.',lead.houseNumber],['Address',lead.address],['Project type',lead.projectType],['Construction stage',lead.siteStage],['Contact',lead.contact],['Phone',lead.phone],['Owner',lead.owner],['Potential since',lead.potentialAt && localDate(lead.potentialAt)],['Source',lead.source],['Architect',person?.name],['Call / meeting outcome',lead.outcome],['Next follow-up',lead.due],['Estimate',lead.estimateReference],['Notes',lead.notes]];
     const overview = `<dl class="crm-details">${detailFields.filter(([,value])=>value).map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}${lead.latitude?`<div><dt>Site location</dt><dd>${location(lead)}</dd></div>`:''}</dl>`;
     const selections = lead.selection.map(item=>`<tr><td>${esc(selectionText(item.options))}</td><td>${item.count}</td><td>${item.cents===null?'Price on request':currency(item.cents)}</td><td>${item.cents===null?'—':currency(item.cents*item.count)}</td><td>${btn('Remove','crm-remove',item.id,'mini')}</td></tr>`).join('');
-    return `<div class="crm-detail">${panel('',esc(lead.name),`<div class="row crm-actions">${btn('Edit lead','crm-edit',lead.id)}${btn('Log activity','crm-log',lead.id,'primary')}${btn('Change stage','crm-stage',lead.id)}${btn('Open in Sales POS','crm-pos',lead.id)}</div><ol class="crm-timeline">${stagesHtml}</ol>${overview}${estimates.length?`<p>Linked estimates · ${estimates.map(value=>esc(value)).join(', ')}</p>`:''}`)}
+    return `<div class="crm-detail">${panel('',esc(lead.name),`<div class="row crm-actions">${btn('← Back to Leads','crm-back')}${btn('Edit lead','crm-edit',lead.id)}${btn('Log activity','crm-log',lead.id,'primary')}${btn('Change stage','crm-stage',lead.id)}${btn('Open in Sales POS','crm-pos',lead.id)}</div><ol class="crm-timeline" aria-label="Sales stage timeline">${stagesHtml}</ol>${overview}${estimates.length?`<p>Linked estimates · ${estimates.map(value=>esc(value)).join(', ')}</p>`:''}`)}
       ${panel('','Lighting selection',btn('+ Add light effect','crm-selection',lead.id) + (selections?grid(['Effect and options','Qty','Unit rate','Total',''],selections):empty('No lighting effects selected.')))}
       ${panel('','Activity history',`<ul class="crm-history">${lead.history.slice().reverse().map(item=>`<li><strong>${esc(item.type)}</strong><small>${localDate(item.at)} · ${esc(item.by)}</small>${item.note?`<p>${esc(item.note)}</p>`:''}</li>`).join('')}</ul>`)}</div>`;
   }
   function pipeline() {
     const query=search.trim().toLowerCase();
-    const matching=data.leads.filter(lead=>[lead.name,lead.area,lead.contact,lead.stage,lead.phone].some(value=>String(value||'').toLowerCase().includes(query)));
+    const bySource = data.leads.filter(lead =>
+      leadView==='Site Survey' ? lead.source==='Site survey'
+      : leadView==='Enquiries' ? lead.source==='Inbound enquiry'
+      : true);
+    const matching=bySource.filter(lead=>[lead.name,lead.area,lead.contact,lead.stage,lead.phone,lead.source].some(value=>String(value||'').toLowerCase().includes(query)));
     const summary=stats([
       ['Open leads',data.leads.filter(lead=>!lead.closedAt).length],
       ['Deals in pipeline',data.leads.filter(lead=>!lead.closedAt && (lead.estimateReference || linkedEstimates(lead).length || (lead.source==='Architect referral' && lead.accountId))).length],
@@ -90,9 +97,19 @@ window.createRetinaCrm = function ({esc, btn, panel, empty, grid, stats, heading
       ['Won this month',data.leads.filter(lead=>lead.stage==='Closed Won' && new Date(lead.closedAt).toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'}).slice(0,7)===today().slice(0,7)).length],
       ['Lost this month',data.leads.filter(lead=>lead.stage==='Closed Lost' && new Date(lead.closedAt).toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'}).slice(0,7)===today().slice(0,7)).length]
     ]);
-    const list=matching.slice().reverse().map(lead=>`<button type="button" data-action="crm-lead" data-id="${esc(lead.id)}" class="crm-lead" aria-pressed="${selected===lead.id}"><strong>${esc(lead.name)}</strong><small>${esc([lead.area,lead.stage].filter(Boolean).join(' · '))}</small>${lead.due?`<small>Follow-up ${esc(lead.due)}</small>`:''}</button>`).join('');
-    const active=getLead(selected);
-    return summary+`<div class="crm-workspace">${panel('','Leads',`<form id="crm-search" class="row crm-actions">${text('query','Search leads',search,'search')}<button class="btn" type="submit">Search</button></form>${list||empty('No leads found.')}`)}${active?leadDetail(active):empty('Select a lead to view its timeline.')}</div>`;
+    const active = selected ? getLead(selected) : null;
+    if (active) return summary + leadDetail(active);
+    const tableRows = matching.slice().reverse().map(lead => `<tr>
+      <th scope="row">${btn(lead.name,'crm-open',lead.id,'mini')}</th>
+      <td>${esc(lead.area||'—')}</td>
+      <td>${esc(lead.source||'—')}</td>
+      <td>${esc([lead.contact,lead.phone].filter(Boolean).join(' · ')||'—')}</td>
+      <td>${esc(lead.stage)}</td>
+      <td>${esc(lead.due||'—')}</td>
+      <td>${btn('Open Pipeline','crm-open',lead.id,'mini primary')}</td>
+    </tr>`).join('');
+    return summary + panel('','Leads',`<form id="crm-search" class="row crm-actions">${text('query','Search leads',search,'search')}<button class="btn" type="submit">Search</button></form>` +
+      (tableRows ? grid(['Project / Lead','Area','Source','Contact','Stage','Follow-up',''], tableRows) : empty('No leads found.')));
   }
   function view() {
     const header=heading('','Sales CRM','',`<div class="row crm-actions">${btn('Effect Pricing','crm-tab','Effect Pricing',tab==='Effect Pricing'?'primary':'')}${btn('Refresh','crm-refresh')}${btn('+ Capture Lead','crm-new','','primary')}</div>`);
@@ -102,15 +119,7 @@ window.createRetinaCrm = function ({esc, btn, panel, empty, grid, stats, heading
     let body;
     if(tab==='Leads') {
       const subBar=`<div class="row crm-actions" style="margin-bottom:10px">${['All','Pipeline','Site Survey','Enquiries'].map(v=>btn(v,'crm-lead-view',v,leadView===v?'primary mini':'mini')).join('')}${btn('+ Add enquiry','crm-new-enquiry','','mini')}</div>`;
-      if (leadView==='Enquiries') {
-        const rows=data.leads.filter(lead=>lead.source==='Inbound enquiry').slice().reverse();
-        body=subBar+panel('','Inbound Enquiries',rows.length?grid(['Received','Enquiry','Contact','Area','Stage'],rows.map(lead=>`<tr><td>${captureTime(lead.createdAt)}</td><td>${btn(lead.name,'crm-open',lead.id,'mini')}</td><td>${esc([lead.contact,lead.phone].filter(Boolean).join(' · '))}</td><td>${esc(lead.area)}</td><td>${esc(lead.stage)}</td></tr>`).join('')):empty('No inbound enquiries yet.'));
-      } else if (leadView==='Site Survey') {
-        const byArea=data.leads.filter(lead=>lead.source==='Site survey').slice().sort((a,b)=>(a.area||'').localeCompare(b.area||'')||a.name.localeCompare(b.name));
-        body=subBar+panel('','Site Survey Captures',byArea.length?grid(['Area','Site','Type','Construction stage','Location'],byArea.map(lead=>`<tr><td>${esc(lead.area||'—')}</td><td>${btn(lead.name,'crm-open',lead.id,'mini')}</td><td>${esc(lead.projectType)}</td><td>${esc(lead.siteStage)}</td><td>${location(lead)}</td></tr>`).join('')):empty('No construction sites captured yet.'));
-      } else {
-        body=subBar+pipeline();
-      }
+      body = subBar + pipeline();
     } else if(tab==='Contacts') {
       const subBar=`<div class="row crm-actions" style="margin-bottom:10px">${['All','Customers','Architects'].map(v=>btn(v,'crm-contact-view',v,contactView===v?'primary mini':'mini')).join('')}${btn('+ Add architect account','crm-account','','mini')}</div>`;
       const customerRows=data.leads.filter(lead=>lead.stage==='Closed Won').slice().reverse();
@@ -179,14 +188,15 @@ window.createRetinaCrm = function ({esc, btn, panel, empty, grid, stats, heading
     if(lead.latitude && lead.longitude) showLocation(dialog().querySelector('form'),'Saved site location.');
   }
   const actions={
-    'crm-tab':value=>{tab=value;tariffSaved=false;if(tab==='Leads'&&!selected)selected=data.leads.at(-1)?.id;render();},
-    'crm-lead-view':value=>{leadView=value;if(leadView==='Pipeline'&&!selected)selected=data.leads.at(-1)?.id;render();},
+    'crm-tab':value=>{tab=value;tariffSaved=false;selected=null;render();},
+    'crm-lead-view':value=>{leadView=value;selected=null;render();},
     'crm-contact-view':value=>{contactView=value;render();},
+    'crm-back':()=>{selected=null;render();},
     'crm-refresh':()=>load(),
     'crm-new-enquiry':()=>editLead({},'','Inbound enquiry'),
     'crm-new':()=>{if(data)editLead();},
     'crm-lead':id=>{selected=id;render();},
-    'crm-open':id=>{selected=id;tab='Leads';leadView='Pipeline';search='';render();},
+    'crm-open':id=>{selected=id;tab='Leads';render();},
     'crm-edit':id=>editLead(getLead(id)),
     'crm-referral':id=>editLead({},id),
     'crm-location':async (_,button)=>{
@@ -222,6 +232,19 @@ window.createRetinaCrm = function ({esc, btn, panel, empty, grid, stats, heading
       }
     },
     'crm-stage':id=>modal('Change Sales Stage',select('stage','Stage',stages,getLead(id).stage)+notes('note','Notes / reason for closing lost'),form=>formChange('stage',id,form)),
+    'crm-stage-set':async (pair,button)=>{
+      const [id,stage]=String(pair||'').split('|');
+      const lead=getLead(id);
+      if(!lead || !stage || lead.stage===stage) return;
+      if(stage==='Closed Lost') {
+        modal('Close Lead as Lost',`<input type="hidden" name="stage" value="Closed Lost">`+notes('note','Reason for closing lost (required)'),form=>formChange('stage',id,form));
+        return;
+      }
+      if(button) button.disabled=true;
+      try { await save({type:'stage',id,stage,note:''}); }
+      catch(e){ error=e.message; render(); }
+      finally { if(button && button.isConnected) button.disabled=false; }
+    },
     'crm-log':id=>modal('Log Sales Activity',`<div class="crm-form-grid">${select('kind','Activity',['Call','Appointment','Demo','Follow-up','Estimate sent','Note'])}${select('outcome','Outcome',['Attempted to contact','Contact established','Junk lead','Pre-qualified','Not qualified','Meeting booked','Interested','Not interested'], '',true)}${text('due','Next appointment or follow-up date',getLead(id).due,'date')}</div>
       <label><input type="checkbox" name="clearDue"> Clear scheduled follow-up</label>${notes('note','Notes / estimate reference')}`,form=>formChange('activity',id,form)),
     'crm-account':()=>modal('Add Architect Account',text('name','Architect / practice name','','text','required')+text('contact','Contact name')+text('phone','Phone','','tel')+text('email','Email','','email')+notes('notes','Notes'),form=>formChange('account',null,form)),
