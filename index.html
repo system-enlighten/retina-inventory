@@ -3397,6 +3397,12 @@ function mountRegister(root) {
   function recipes() {
     if (!["all","linear","application","matrix"].includes(bomView)) bomView = "all";
     const tabs = [["all","Housing Database"],["linear","Linear Database"],["application","Application-Specific"],["matrix","Fitting Matrix"]];
+    const tabMeta = {
+      all: ["Housing Database", "Component BOMs, physical housing geometry, beam optics and exploded assemblies."],
+      linear: ["Linear Database", "Linear extrusions, lengths, LED strips and compatible drivers."],
+      application: ["Application-Specific", "Speciality housings mapped to architectural mounting applications."],
+      matrix: ["Fitting Matrix", "Category-wise architectural fitting index and luminaire nomenclature codes."]
+    }[bomView] || ["Housing Database", ""];
     const headerAction = btn("D.10 Exploded View","housing-bom","10") + btn("Catalogue","page","3") +
       (canWrite ? btn("Add Component","ingredient","","primary") + (bomView === "all" && housingSubView === "linear" ? btn("+ Add Luminaire","dish") : "") : "");
     let body = "";
@@ -3410,10 +3416,9 @@ function mountRegister(root) {
     } else {
       body = housingDatabaseTable();
     }
-    return heading("", "Database", "", headerAction) +
-      '<nav class="row nomen-view" aria-label="Database views">' + tabs.map(([id,label]) =>
-        `<button type="button" class="btn ${bomView === id ? "primary" : ""}" data-action="bom-view" data-id="${id}"
-          aria-pressed="${bomView === id}">${label}</button>`).join("") + '</nav>' + body;
+    const dbNav = `<nav class="matrix-subtabs" aria-label="Database views">${tabs.map(([id, label]) =>
+      `<button type="button" class="tab" data-action="bom-view" data-id="${id}" aria-pressed="${bomView === id}">${esc(label)}</button>`).join("")}</nav>`;
+    return dbNav + heading("", tabMeta[0], tabMeta[1], headerAction) + body;
   }
 
   function applicationEntries() {
