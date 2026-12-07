@@ -3135,9 +3135,18 @@ function mountRegister(root) {
         stockOrdersPanel();
     }
 
-    return heading("02 / Stockroom & Storage map", "Component inventory", "Track raw housings, LEDs, drivers, lenses, and hardware locations across named racks.", (canWrite ? btn("Cart (" + stockCart.size + ")", "stock-cart", "", "primary") : "") + (canReceive ? btn("+ Receive Purchase", "receive") : "")) +
+    const tabMeta = {
+      products: ["Products · Check Out", "Search components, browse assemblies, and add items to cart for stock check-out."],
+      actual: ["Actual Stock", "Live stockroom quantities formatted by Retina SKU and specification."],
+      checkin: ["Check-In", "Receive purchase receipts, uploaded supplier bills, finished goods handovers, and pickups."],
+      storage: ["Storage & Batches", "Inspect named racks, filter active batches by location, and review stock movements."],
+      capacity: ["Build Capacity", "Calculate finished luminaires buildable from current component batches."]
+    }[inventoryTab] || ["Products · Check Out", ""];
+
+    return invNav +
+      heading("", tabMeta[0], tabMeta[1], (canWrite ? btn("Cart (" + stockCart.size + ")", "stock-cart", "", "primary") : "") + (canReceive ? btn("+ Receive Purchase", "receive") : "")) +
       stats([["Luminaires buildable", capacities.filter(c => c.portions > 0).length], ["Low-stock alerts", low], ["Total Batches", active.length], ["Components listed", db.ingredients.length]]) +
-      invNav + invBody;
+      invBody;
   }
 
   // Recipe Reference
