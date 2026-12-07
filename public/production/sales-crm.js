@@ -26,7 +26,7 @@ window.createRetinaCrm = function ({esc, btn, panel, empty, grid, stats, heading
   const localDate = date => new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeZone:'Asia/Kolkata'}).format(new Date(date));
   const captureTime = date => new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}).format(new Date(date)) + ' IST';
   const today = () => new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'});
-  let data, revision, pending, error, selected, tab = 'Pipeline', search = '';
+  let data, revision, pending, error, selected, tab = 'Leads', leadView = 'All', contactView = 'All', search = '';
   const select = (name,label,options,current='',optional=false) => `<label>${esc(label)}<select name="${name}" ${optional?'':'required'}><option value="">${optional?'—':'Select'}</option>${options.map(option=>{
     const [value,text] = Array.isArray(option) ? option : [option,option];
     return `<option value="${esc(value)}" ${current===value?'selected':''}>${esc(text)}</option>`;
@@ -95,24 +95,32 @@ window.createRetinaCrm = function ({esc, btn, panel, empty, grid, stats, heading
     return summary+`<div class="crm-workspace">${panel('','Leads',`<form id="crm-search" class="row crm-actions">${text('query','Search leads',search,'search')}<button class="btn" type="submit">Search</button></form>${list||empty('No leads found.')}`)}${active?leadDetail(active):empty('Select a lead to view its timeline.')}</div>`;
   }
   function view() {
-    const header=heading('','Sales CRM','',`<div class="row crm-actions">${btn('Enquiries','crm-tab','Enquiries',tab==='Enquiries'?'primary':'')}${btn('+ Capture Lead','crm-new','','primary')}</div>`);
+    const header=heading('','Sales CRM','',`<div class="row crm-actions">${btn('Effect Pricing','crm-tab','Effect Pricing',tab==='Effect Pricing'?'primary':'')}${btn('Refresh','crm-refresh')}${btn('+ Capture Lead','crm-new','','primary')}</div>`);
     if (!data && !pending && !error) load();
     if (!data) return header+panel('','Sales CRM',error?empty(error)+btn('Retry','crm-refresh'):empty('Loading sales records…'));
-    const nav=`<nav class="row crm-actions" aria-label="CRM views">${['Pipeline','Site Survey','Follow-ups','Architect Accounts','Customers','Effect Pricing'].map(item=>btn(item,'crm-tab',item,item===tab?'primary':'')).join('')}${btn('Refresh','crm-refresh')}</nav>`;
+    const nav=`<nav class="matrix-subtabs" aria-label="CRM views">${['Leads','Contacts','Follow-ups'].map(item=>`<button type="button" class="tab" data-action="crm-tab" data-id="${item}" aria-pressed="${tab===item}">${item}</button>`).join('')}</nav>`;
     let body;
-    if(tab==='Pipeline') body=pipeline();
-    else if(tab==='Enquiries') {
-      const rows=data.leads.filter(lead=>lead.source==='Inbound enquiry').slice().reverse();
-      body=panel('',tab,btn('+ Add enquiry','crm-new-enquiry')+(rows.length?grid(['Received','Enquiry','Contact','Area','Stage'],rows.map(lead=>`<tr><td>${captureTime(lead.createdAt)}</td><td>${btn(lead.name,'crm-open',lead.id,'mini')}</td><td>${esc([lead.contact,lead.phone].filter(Boolean).join(' · '))}</td><td>${esc(lead.area)}</td><td>${esc(lead.stage)}</td></tr>`).join('')):empty('No inbound enquiries yet.')));
-    } else if(tab==='Site Survey') {
-      const byArea=data.leads.filter(lead=>lead.source==='Site survey').slice().sort((a,b)=>(a.area||'').localeCompare(b.area||'')||a.name.localeCompare(b.name));
-      body=panel('',tab,byArea.length?grid(['Area','Site','Type','Construction stage','Location'],byArea.map(lead=>`<tr><td>${esc(lead.area||'—')}</td><td>${btn(lead.name,'crm-open',lead.id,'mini')}</td><td>${esc(lead.projectType)}</td><td>${esc(lead.siteStage)}</td><td>${location(lead)}</td></tr>`).join('')):empty('No construction sites captured yet.'));
-    } else if(tab==='Follow-ups'||tab==='Customers') {
-      const rows=data.leads.filter(lead=>tab==='Customers'?lead.stage==='Closed Won':lead.due&&!lead.closedAt).sort((a,b)=>(a.due||'').localeCompare(b.due||''));
-      body=panel('',tab,rows.length?grid(['Project','Contact','Owner',tab==='Customers'?'Won on':'Due'],rows.map(lead=>`<tr><td>${btn(lead.name,'crm-open',lead.id,'mini')}</td><td>${esc(lead.contact)}</td><td>${esc(lead.owner)}</td><td>${tab==='Customers'?localDate(lead.closedAt):esc(lead.due)}</td></tr>`).join('')):empty(tab==='Customers'?'No closed-won leads yet.':'No follow-ups scheduled.'));
-    } else if(tab==='Architect Accounts') {
-      const rows=data.accounts.map(account=>`<tr><td><strong>${esc(account.name)}</strong><br>${esc(account.notes)}</td><td>${esc([account.contact,account.phone,account.email].filter(Boolean).join(' · '))}</td><td>${data.leads.filter(lead=>lead.accountId===account.id).map(lead=>btn(lead.name,'crm-open',lead.id,'mini')).join(' ')||'—'}</td><td>${btn('Add referral','crm-referral',account.id,'mini')}</td></tr>`).join('');
-      body=panel('',tab,btn('+ Add architect account','crm-account')+(rows?grid(['Architect / practice','Contact','Projects',''],rows):empty('No architect accounts yet.')));
+    if(tab==='Leads') {
+      const subBar=`<div class="row crm-actions" style="margin-bottom:10px">${['All','Pipeline','Site Survey','Enquiries'].map(v=>btn(v,'crm-lead-view',v,leadView===v?'primary mini':'mini')).join('')}${btn('+ Add enquiry','crm-new-enquiry','','mini')}</div>`;
+      if (leadView==='Enquiries') {
+        const rows=data.leads.filter(lead=>lead.source==='Inbound enquiry').slice().reverse();
+        body=subBar+panel('','Inbound Enquiries',rows.length?grid(['Received','Enquiry','Contact','Area','Stage'],rows.map(lead=>`<tr><td>${captureTime(lead.createdAt)}</td><td>${btn(lead.name,'crm-open',lead.id,'mini')}</td><td>${esc([lead.contact,lead.phone].filter(Boolean).join(' · '))}</td><td>${esc(lead.area)}</td><td>${esc(lead.stage)}</td></tr>`).join('')):empty('No inbound enquiries yet.'));
+      } else if (leadView==='Site Survey') {
+        const byArea=data.leads.filter(lead=>lead.source==='Site survey').slice().sort((a,b)=>(a.area||'').localeCompare(b.area||'')||a.name.localeCompare(b.name));
+        body=subBar+panel('','Site Survey Captures',byArea.length?grid(['Area','Site','Type','Construction stage','Location'],byArea.map(lead=>`<tr><td>${esc(lead.area||'—')}</td><td>${btn(lead.name,'crm-open',lead.id,'mini')}</td><td>${esc(lead.projectType)}</td><td>${esc(lead.siteStage)}</td><td>${location(lead)}</td></tr>`).join('')):empty('No construction sites captured yet.'));
+      } else {
+        body=subBar+pipeline();
+      }
+    } else if(tab==='Contacts') {
+      const subBar=`<div class="row crm-actions" style="margin-bottom:10px">${['All','Customers','Architects'].map(v=>btn(v,'crm-contact-view',v,contactView===v?'primary mini':'mini')).join('')}${btn('+ Add architect account','crm-account','','mini')}</div>`;
+      const customerRows=data.leads.filter(lead=>lead.stage==='Closed Won').slice().reverse();
+      const architectRows=data.accounts || [];
+      const custPanel=contactView!=='Architects' ? panel('','Customers (Won Leads)',customerRows.length?grid(['Project / Customer','Contact','Area','Won on'],customerRows.map(lead=>`<tr><td>${btn(lead.name,'crm-open',lead.id,'mini')}</td><td>${esc([lead.contact,lead.phone].filter(Boolean).join(' · '))}</td><td>${esc(lead.area||'—')}</td><td>${localDate(lead.closedAt)}</td></tr>`).join('')):empty('No closed-won customers yet.')) : '';
+      const archPanel=contactView!=='Customers' ? panel('','Architect Accounts',architectRows.length?grid(['Architect / practice','Contact','Projects',''],architectRows.map(account=>`<tr><td><strong>${esc(account.name)}</strong><br>${esc(account.notes)}</td><td>${esc([account.contact,account.phone,account.email].filter(Boolean).join(' · '))}</td><td>${data.leads.filter(lead=>lead.accountId===account.id).map(lead=>btn(lead.name,'crm-open',lead.id,'mini')).join(' ')||'—'}</td><td>${btn('Add referral','crm-referral',account.id,'mini')}</td></tr>`).join('')):empty('No architect accounts yet.')) : '';
+      body=subBar+custPanel+archPanel;
+    } else if(tab==='Follow-ups') {
+      const rows=data.leads.filter(lead=>lead.due&&!lead.closedAt).sort((a,b)=>(a.due||'').localeCompare(b.due||''));
+      body=panel('','Follow-ups',rows.length?grid(['Project','Contact','Owner','Due'],rows.map(lead=>`<tr><td>${btn(lead.name,'crm-open',lead.id,'mini')}</td><td>${esc([lead.contact,lead.phone].filter(Boolean).join(' · '))}</td><td>${esc(lead.owner)}</td><td>${esc(lead.due)}</td></tr>`).join('')):empty('No follow-ups scheduled.'));
     } else {
       const rows=data.tariffs.map(item=>`<tr><td>${esc(selectionText(item.options))}</td><td>${currency(item.cents)}</td></tr>`).join('');
       const tariffForm=`<form id="crm-tariff-form">${selectionFields()}
@@ -121,7 +129,7 @@ window.createRetinaCrm = function ({esc, btn, panel, empty, grid, stats, heading
         <p class="error" data-tariff-error role="alert" hidden></p>
         <p data-tariff-status role="status" ${tariffSaved?'':'hidden'}>${tariffSaved?'Unit tariff saved.':''}</p>
       </form>`;
-      body=panel('',tab,tariffForm)+panel('','Saved tariffs',rows?grid(['Lighting selection','Unit rate before tax'],rows):empty('No tariffs have been set.'));
+      body=panel('','Effect Pricing',tariffForm)+panel('','Saved tariffs',rows?grid(['Lighting selection','Unit rate before tax'],rows):empty('No tariffs have been set.'));
     }
     return header+nav+(error?empty(error):'')+body;
   }
@@ -163,19 +171,22 @@ window.createRetinaCrm = function ({esc, btn, panel, empty, grid, stats, heading
       </div>${notes('notes','Site notes',lead.notes)}</details>
       `,async form=>{
       await formChange('lead',lead.id,form);
-      tab=form.get('source')==='Inbound enquiry' && source==='Inbound enquiry'?'Enquiries':'Pipeline';
-      if(tab==='Pipeline') search='';
+      tab='Leads';
+      leadView=form.get('source')==='Inbound enquiry' && source==='Inbound enquiry'?'Enquiries':'Pipeline';
+      if(leadView==='Pipeline') search='';
       render();
     },'Save '+(source==='Inbound enquiry'?'enquiry':'lead'));
     if(lead.latitude && lead.longitude) showLocation(dialog().querySelector('form'),'Saved site location.');
   }
   const actions={
-    'crm-tab':value=>{tab=value;tariffSaved=false;if(tab==='Pipeline'&&!selected)selected=data.leads.at(-1)?.id;render();},
+    'crm-tab':value=>{tab=value;tariffSaved=false;if(tab==='Leads'&&!selected)selected=data.leads.at(-1)?.id;render();},
+    'crm-lead-view':value=>{leadView=value;if(leadView==='Pipeline'&&!selected)selected=data.leads.at(-1)?.id;render();},
+    'crm-contact-view':value=>{contactView=value;render();},
     'crm-refresh':()=>load(),
     'crm-new-enquiry':()=>editLead({},'','Inbound enquiry'),
     'crm-new':()=>{if(data)editLead();},
     'crm-lead':id=>{selected=id;render();},
-    'crm-open':id=>{selected=id;tab='Pipeline';search='';render();},
+    'crm-open':id=>{selected=id;tab='Leads';leadView='Pipeline';search='';render();},
     'crm-edit':id=>editLead(getLead(id)),
     'crm-referral':id=>editLead({},id),
     'crm-location':async (_,button)=>{

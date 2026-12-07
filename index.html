@@ -1003,7 +1003,7 @@ function mountRegister(root) {
     return productionLoad;
   }
 
-  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Sales Analysis", "Sales POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "Maintenance & After-Sales", "Bills", "Product Onboarding", "Purchase Orders", "General Purchase Requests", "Product Reliability", "R&D Projects", "Teams & Access"];
+  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Home", "POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "Service Management", "Bills", "Product Onboarding", "Purchase Orders", "General Purchase Requests", "Product Reliability", "R&D Projects", "Teams & Access", "Sales Orders"];
   const manufacturingNavigation = [
     {page:7,label:"Workshop"},
     {page:1,label:"Inventory"},
@@ -1023,9 +1023,14 @@ function mountRegister(root) {
     pages:rdNavigation.map(item => item.page)
   };
   const salesNavigation = [
-    {page:10,label:"Sales Analysis",children:[{page:17,label:"CRM"}]},
-    {page:11,label:"POS"},{page:8,label:"Estimates"},{page:19,label:"Bills"},{page:9,label:"Invoices"},
-    {page:3,label:"Catalogue"},{page:5,label:"Dispatch"},{page:18,label:"Service Management"}
+    {page:10,label:"Home"},
+    {page:17,label:"CRM"},
+    {page:11,label:"POS"},
+    {page:8,label:"Estimates"},
+    {page:26,label:"Sales Orders"},
+    {page:3,label:"Catalogue"},
+    {page:5,label:"Dispatch"},
+    {page:18,label:"Service Management"}
   ];
   const departments = [
     {id:"manufacturing", name:"Manufacturing Operations", scope:"Workshop, inventory, BOMs and teams", pages:[...new Set(manufacturingNavigation.flatMap(section => [section.page,...(section.children || []).map(child => child.page)])),3]},
@@ -4886,6 +4891,26 @@ function mountRegister(root) {
         }).join(" ") : "—"}</td><td>${s.jobType === "Direct stock dispatch" ? btn("Delivery challan","direct-challan",s.id,"mini") : inv ? btn(inv.status === "Issued" ? "View invoice" : "Draft invoice","dispatch-invoice",inv.id,"mini") : "—"}</td></tr>`;
     }).join("");
 
+    if (department?.id === "sales") {
+      const awaitingPaymentCount = (db.readyDispatches || []).filter(order => {
+        const inv = find(db.invoices || [], order.invoiceId);
+        return inv && inv.status === "Issued" && invoiceBalance(inv) > 0;
+      }).length;
+      const pickupCount = (db.pickups || []).filter(p => p.status === "Pickup Requested").length;
+      return heading("06 / Dispatch & Payment Follow-Up", "Dispatch & Payment Follow-Up",
+        "Follow up with customers on ready workshop orders with pending payments. Once full payment is recorded, Pickup Requests raise automatically for Warehouse dispatch.") +
+        stats([
+          ["Ready for Dispatch", (db.readyDispatches || []).length],
+          ["Awaiting Payment Follow-Up", awaitingPaymentCount],
+          ["Pickup Requested", pickupCount],
+          ["Dispatched Orders", db.sales.length]
+        ]) +
+        readyDispatchPanel() +
+        pickupsPanel() +
+        warehouseFgInboxPanel() +
+        panel("06A", "Dispatches Register", rows ? grid(["Dispatch ID &amp; Date", "Station / Project", "Luminaires Assembled", "Total Value", "Manufacturing KOT","Document"], rows) : empty("No completed dispatches yet. Open a workbench, add luminaires, and click Assembly checkout."));
+    }
+
     return (department?.id === "manufacturing" ? workshopSubTabsNav() : "") + heading("06 / Dispatches & Job history", "Dispatches log", "Warehouse FG check-ins, Accounts tax invoicing, Sales payment follow-ups, auto Pickup Requests, and dispatch history.") +
       stats([["Total Dispatched", money(totalDispatched)], ["Total Orders", db.sales.length], ["Luminaire Units Built", totalUnits], ["Currency", db.currency]]) +
       warehouseFgInboxPanel() +
@@ -5018,7 +5043,7 @@ function mountRegister(root) {
       return;
     }
     const requiresRegister = page !== 3 && page !== 4 && department.id !== "rnd";
-    screen.innerHTML = (department.id === "manufacturing" || department.id === "rnd") || (department.id === "sales" && [8,9,10,11,17].includes(page)) ? "" : heading("", department.name, department.scope);
+    screen.innerHTML = (department.id === "manufacturing" || department.id === "rnd") || (department.id === "sales" && [5,8,9,10,11,17,26].includes(page)) ? "" : heading("", department.name, department.scope);
     if (!loaded && requiresRegister) {
       screen.insertAdjacentHTML("beforeend", productionLoad
         ? loadingMessage("Loading production register…")
@@ -5052,6 +5077,7 @@ function mountRegister(root) {
     else if(page === 6) screen.insertAdjacentHTML("beforeend", settings());
     else if(page === 8 || page === 9) screen.insertAdjacentHTML("beforeend", estimatesPage(page === 9));
     else if(page === 10) screen.insertAdjacentHTML("beforeend", salesAnalysis());
+    else if(page === 26) screen.insertAdjacentHTML("beforeend", salesOrdersPage());
     else if(page === 11) screen.insertAdjacentHTML("beforeend", quoteBuilder());
     else if(page === 12) screen.insertAdjacentHTML("beforeend", manufacturingTeam());
     else if(page === 13) screen.insertAdjacentHTML("beforeend", productionSheetsPage());
@@ -5510,12 +5536,13 @@ function mountRegister(root) {
     const rows = [...projects.entries()].sort(([,a],[,b]) => b.value-a.value).map(([name,row]) =>
       `<tr><th scope="row">${esc(name)}</th><td>${row.count}</td><td>${esc(currency(row.value))}</td>
       <td>${esc(currency(row.received))}</td><td>${esc(currency(row.value-row.received))}</td><td>${chart(row.months,true)}</td></tr>`).join("");
-    return heading("","Sales Analysis","Track invoice value, payments and outstanding balances by project.") +
+    return heading("","Sales Overview","Monitor estimates, confirmed sales orders, payments, and project balances.") +
       `<div class="row sales-filters">${options("sales-period","Invoice period",[[6,"Last 6 months"],[12,"Last 12 months"]],salesPeriod)}
       <label>Project<select name="sales-project"><option value="">All projects</option>${names.map(name =>
         `<option value="${esc(name)}" ${name === salesProject ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label></div>` +
-      stats([["Invoice value",currency(totals.value)],["Received",currency(totals.received)],
-        ["Outstanding",currency(totals.value-totals.received)],["Invoices",totals.count]]) +
+      stats([["Confirmed Sales Orders", (db.estimates || []).filter(e => e.payment && e.salesOrder).length],
+        ["Invoice value",currency(totals.value)],["Received",currency(totals.received)],
+        ["Outstanding",currency(totals.value-totals.received)]]) +
       panel("","Monthly invoice value",totals.count ? chart(totals.months) : empty("No invoices in this period.")) +
       panel("","Project breakdown",rows ? grid(["Project","Invoices","Invoice value","Received","Outstanding","Monthly trend"],rows) : empty("Project totals appear when invoices are available.")) +
       empty("Values are before tax and include draft invoices. Received includes applied advances and payments against invoices in the selected period.");
@@ -5625,6 +5652,62 @@ function mountRegister(root) {
       <\/script></html>`);
   }
 
+  function salesOrdersPage() {
+    const estimates = db.estimates || [];
+    const orders = estimates.filter(estimate => estimate.payment && estimate.salesOrder).slice().reverse();
+    const pendingConfirm = estimates.filter(estimate => !estimate.payment && estimate.versions?.some(v => v.issuedAt)).slice().reverse();
+    const orderRows = orders.map(estimate => {
+      const version = estimate.versions?.find(v => v.revision === estimate.salesOrder?.estimateRevision) || estimate.versions?.at(-1);
+      const totalCents = version ? estimateGst(version.items, version.gstMode).total : 0;
+      const linkedInvoices = (db.invoices || []).filter(inv => inv.estimateId === estimate.id);
+      const paidCents = (estimate.payment?.cents || 0) + sum(linkedInvoices.flatMap(inv => (inv.payments || []).map(p => p.cents)));
+      const balanceCents = Math.max(0, totalCents - paidCents);
+      const sheets = (db.productionSheets || []).filter(s => s.estimateId === estimate.id);
+      const prodStatus = sheets.length ? [...new Set(sheets.map(s => s.status))].join(" · ") : "Pending sheet";
+      const unpaidInv = linkedInvoices.find(inv => inv.status === "Issued" && invoiceBalance(inv) > 0);
+      const pickup = (db.pickups || []).find(p => p.salesOrderRef === estimate.salesOrder.ref || linkedInvoices.some(inv => inv.id === p.invoiceId));
+      const invStatus = pickup ? `${pickup.status} (${pickup.ref})`
+        : unpaidInv ? `Payment due · ${money(invoiceBalance(unpaidInv) / 100)}`
+        : linkedInvoices.length ? linkedInvoices.map(inv => `${inv.id} (${inv.status || "Draft"})`).join(", ")
+        : "In Production / Awaiting FG";
+      return `<tr>
+        <th scope="row">${esc(estimate.salesOrder.ref)}<small>${esc((estimate.salesOrder.releasedAt || "").slice(0, 10))} · ${esc(estimate.ref)}</small></th>
+        <td>${esc(estimate.name)}</td>
+        <td>${esc(estimate.salesOrder.priority || "Standard")}<small>${esc(estimate.salesOrder.route || "")}</small></td>
+        <td>${money(totalCents / 100)}<small>Paid ${money(paidCents / 100)} · Bal ${money(balanceCents / 100)}</small></td>
+        <td>${esc(prodStatus)}</td>
+        <td>${esc(invStatus)}</td>
+        <td>
+          ${btn("Order Details", "view-retina-bill", estimate.id, "mini")}
+          ${unpaidInv && (canSales || canAccounts) ? btn("Payment Follow-Up", "invoice-followup", unpaidInv.id, "primary mini") : ""}
+        </td>
+      </tr>`;
+    }).join("");
+
+    const pendingRows = pendingConfirm.map(estimate => {
+      const issued = estimate.versions.at(-1);
+      const totalCents = estimateGst(issued.items, issued.gstMode).total;
+      return `<tr>
+        <th scope="row">${esc(estimate.ref)}<small>Rev ${issued.version || issued.revision}</small></th>
+        <td>${esc(estimate.name)}</td>
+        <td>${esc(issued.issuedAt.slice(0, 10))}</td>
+        <td>${money(totalCents / 100)}</td>
+        <td>${canSales ? btn("Record Payment & Convert to Sales Order", "billing-payment", estimate.id + ":" + issued.revision, "primary mini") : "Awaiting payment"}</td>
+      </tr>`;
+    }).join("");
+
+    return heading("", "Sales Orders", "Confirmed sales orders converted from paid Estimates. Tracks production progress, Accounts invoicing, payment follow-ups, and dispatch pickups.",
+      btn("Open Estimates", "page", "8")) +
+      stats([
+        ["Confirmed Sales Orders", orders.length],
+        ["Awaiting Payment Conversion", pendingConfirm.length],
+        ["Unpaid Dispatches", (db.invoices || []).filter(inv => inv.status === "Issued" && invoiceBalance(inv) > 0).length],
+        ["Pickup Requests", (db.pickups || []).filter(p => p.status === "Pickup Requested").length]
+      ]) +
+      panel("", "Confirmed Sales Orders", orderRows ? grid(["Sales Order", "Project", "Priority & Route", "Order / Paid / Balance", "Production", "Billing & Dispatch", "Actions"], orderRows) : empty("No confirmed sales orders yet. Record an advance on an issued Estimate to convert it to a Sales Order.")) +
+      (pendingRows ? panel("", "Issued Estimates Awaiting Payment (Convert to Sales Order)", grid(["Estimate", "Project", "Issued On", "Total (incl. GST)", "Action"], pendingRows)) : "");
+  }
+
   function estimatesPage(invoices) {
     const records = invoices ? db.invoices || [] : db.estimates || [];
     const keyFor = record => record.id + ":" + (invoices ? "invoice" : record.versions?.at(-1)?.revision ?? "draft");
@@ -5639,7 +5722,7 @@ function mountRegister(root) {
     const actions = doc ? (
       (invoices ? (canAccounts ? btn("Edit " + label,"invoice-edit",key) : "") : (canSales ? btn("Edit " + label,"estimate-edit",key) : "")) +
       (invoices || canSales ? btn("Send " + label,"billing-send",key) : "") +
-      (!invoices ? (linked ? btn("View Invoice","billing-convert",key) : "") : "") +
+      (!invoices ? (linked ? (department?.pages.includes(9) ? btn("View Invoice","billing-convert",key) : btn("View Invoice","dispatch-invoice",linked.id)) : doc.estimate?.salesOrder && department?.pages.includes(26) ? btn("Sales Order · " + doc.estimate.salesOrder.ref, "page", "26") : "") : "") +
       btn("Print / Save PDF","billing-print") +
       (invoices && doc.invoice?.totalCents != null && doc.invoice?.status !== "Issued" && canAccounts ? btn("Issue Invoice","issue-workshop-invoice",doc.invoice.id,"primary") : "") +
       (invoices && doc.invoice?.status === "Issued" && invoiceBalance(doc.invoice) > 0 && (canSales || canAccounts) ? btn("Payment Follow-Up","invoice-followup",doc.invoice.id) : "") +
@@ -6336,7 +6419,7 @@ function mountRegister(root) {
       department = next;
       page = department.pages[0] ?? -1;
       directoryOpen = false;
-      if ((!loaded || department.id === "sales") && department.pages.some(i => [0,1,2,3,5,6,7,8,19,20,21,22].includes(i))) {
+      if ((!loaded || department.id === "sales") && department.pages.some(i => [0,1,2,3,5,6,7,8,10,11,19,20,21,22,26].includes(i))) {
         loadProduction().catch(error => { if (!directoryOpen) note(error.message); });
       }
       render();
