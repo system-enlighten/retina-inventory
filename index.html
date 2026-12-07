@@ -605,6 +605,11 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
     .matrix-subtabs{display:flex;gap:4px;border-bottom:1px solid var(--rule);margin:8px 0 14px;flex-wrap:wrap}
     .matrix-subtabs .tab{border:1px solid transparent;border-bottom:3px solid transparent;background:transparent;padding:8px 14px;font-weight:650}
     .matrix-subtabs .tab[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-bottom-color:var(--rust)}
+    .matrix-subtabs-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--rule);margin:8px 0 14px;flex-wrap:wrap}
+    .matrix-subtabs-bar .matrix-subtabs{border-bottom:0;margin:0}
+    .matrix-subtabs-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-bottom:6px}
+    .mast-home{border:0;background:transparent;text-align:left;padding:0;cursor:pointer;color:inherit;flex:1;min-width:0}
+    .mast-home:hover .wordmark{color:var(--rust)}
     .linear-lineup{color:#142238;font-size:13px}
     .linear-lineup h2{font-size:24px;margin:12px 0;font-family:var(--serif);font-weight:400}
     .linear-lineup p{color:#516174}
@@ -677,7 +682,7 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
 <div class="shell">
 <aside class="register-sidebar app-chrome" aria-label="Retina workspace">
   <div class="mast">
-    <div><div class="wordmark">RETINA</div><div class="draft subtitle">Orders · Production · Stockroom</div></div>
+    <button type="button" class="mast-home" data-action="go-home" title="Go to Home"><div class="wordmark">RETINA</div><div class="draft subtitle">Orders · Production · Stockroom</div></button>
     <button class="btn section-toggle" id="section-toggle" type="button" aria-controls="nav" aria-expanded="false" data-action="toggle-sections">Menu</button>
   </div>
   <nav class="tabs" id="nav" aria-label="Register sections"></nav>
@@ -1015,7 +1020,6 @@ function mountRegister(root) {
   const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Home", "POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "Service Management", "Bills", "Product Onboarding", "Purchase Orders", "General Purchase Requests", "Product Reliability", "R&D Projects", "Teams & Access", "Sales Orders", "", "", "", "Home", "Payment Dashboard", "Projects & Clients", "Debit / Credit", "Petty Cash Reconciliation", "Banking", "Chart of Accounts", "Party Ledger", "Financial Reports", "GST", "Payroll", "Performance", "Timeline", "Tasks"];
   const accountsNavigation = [
     { group: "OVERVIEW & BILLING", items: [
-      { page: 30, label: "Home" },
       { page: 31, label: "Payment Dashboard" },
       { page: 32, label: "Projects & Clients" },
       { page: 19, label: "Bills" },
@@ -1060,7 +1064,6 @@ function mountRegister(root) {
     pages:rdNavigation.map(item => item.page)
   };
   const salesNavigation = [
-    {page:10,label:"Home"},
     {page:17,label:"CRM"},
     {page:11,label:"POS"},
     {page:8,label:"Estimates"},
@@ -1072,9 +1075,9 @@ function mountRegister(root) {
   const departments = [
     {id:"manufacturing", name:"Manufacturing Operations", scope:"Workshop, inventory, BOMs and teams", pages:[...new Set(manufacturingNavigation.flatMap(section => [section.page,...(section.children || []).map(child => child.page)])),3,13,16,5]},
     {id:"marketing", name:"Marketing", scope:"Campaigns and brand materials", pages:[3]},
-    {id:"sales", name:"Sales & Distribution", scope:"Billing, distribution and after-sales service", pages:salesNavigation.flatMap(section => [section.page,...(section.children || []).map(child => child.page)])},
+    {id:"sales", name:"Sales & Distribution", scope:"Billing, distribution and after-sales service", pages:[10,...salesNavigation.flatMap(section => [section.page,...(section.children || []).map(child => child.page)])]},
     {id:"purchase", name:"Purchase & Supply Chain", scope:"Suppliers, purchasing and receiving", pages:[1,21,22,14,15,16]},
-    {id:"accounts", name:"Accounts", scope:"Ledger, payments and reporting", pages:accountsNavigation.flatMap(g => g.items.map(i => i.page))},
+    {id:"accounts", name:"Accounts", scope:"Ledger, payments and reporting", pages:[30,...accountsNavigation.flatMap(g => g.items.map(i => i.page))]},
     {id:"legal", name:"Patent & Legal Team", scope:"Patents, IP and contracts", pages:[]},
     {id:"hr", name:"HR & Team Building", scope:"Recruitment, onboarding and training", pages:[]}
   ];
@@ -1674,7 +1677,7 @@ function mountRegister(root) {
   }
 
   let inventoryTab = "products";
-  function workshopSubTabsNav() {
+  function workshopSubTabsNav(actionsHtml = "") {
     if (department?.id !== "manufacturing") return "";
     const tabs = [
       [7, "Workbenches"],
@@ -1682,8 +1685,9 @@ function mountRegister(root) {
       [16, "Production Purchases"],
       [5, "Dispatch Register"]
     ];
-    return `<nav class="matrix-subtabs" aria-label="Workshop views">${tabs.map(([id, label]) =>
+    const nav = `<nav class="matrix-subtabs" aria-label="Workshop views">${tabs.map(([id, label]) =>
       `<button type="button" class="tab" data-action="page" data-id="${id}" aria-pressed="${page === id}">${esc(label)}</button>`).join("")}</nav>`;
+    return actionsHtml ? `<div class="matrix-subtabs-bar">${nav}<div class="matrix-subtabs-actions">${actionsHtml}</div></div>` : nav;
   }
 
   function productionSheetsPage() {
@@ -1692,8 +1696,8 @@ function mountRegister(root) {
     const releasedOrders = (db.estimates || []).filter(estimate => estimate.payment &&
       !(db.productionSheets || []).some(sheet => sheet.estimateId === estimate.id && sheet.status !== "Draft"));
     const tabs = ["Basic","Linear"].map(kind => btn(kind + " Production Sheet","production-kind",kind,productionKind === kind ? "primary" : "")).join("");
-    return workshopSubTabsNav() + stockOrdersPanel("Production") + heading("", "Production Sheets", "Transfer technical tables from Enlighten, map Retina codes, verify multi-level BOM stock, and assign workbenches.",
-      canWrite ? btn("Pull from Enlighten","enlighten-pull-order",releasedOrders[0]?.id || "","primary") + " " + btn("Upload Enlighten Output","production-upload","","") : "") +
+    const sheetActions = canWrite ? btn("Pull from Enlighten","enlighten-pull-order",releasedOrders[0]?.id || "","primary") + " " + btn("Upload Enlighten Output","production-upload","","") : "";
+    return workshopSubTabsNav(sheetActions) + stockOrdersPanel("Production") +
       (releasedOrders.length ? panel("", "Released Sales Orders · Ready for Technical Transfer",
         grid(["Sales order","Project","Advance received","Enlighten transfer","Actions"], releasedOrders.map(estimate => {
           const ref = estimate.salesOrder?.ref || estimate.ref;
@@ -1850,7 +1854,7 @@ function mountRegister(root) {
       }
       return draft.status || "Requested";
     };
-    return (department?.id === "manufacturing" ? workshopSubTabsNav() : "") + heading("", "Production Purchases", "Shortage purchase requests raised from multi-level BOM checks on production sheets.") + stockOrdersPanel("Purchase") +
+    return (department?.id === "manufacturing" ? workshopSubTabsNav() : heading("", "Production Purchases", "Shortage purchase requests raised from multi-level BOM checks on production sheets.")) + stockOrdersPanel("Purchase") +
       (requests.length ? requests.slice().reverse().map(draft => {
         const po = draft.poId ? orders.find(o => o.id === draft.poId) : orders.find(o => (o.prRefs || []).includes(draft.ref));
         const st = statusFor(draft, po);
@@ -2040,7 +2044,7 @@ function mountRegister(root) {
         ${current.materialIssue ? btn("Material challan · " + current.materialIssue.ref,"material-challan",current.materialIssue.id,"mini") : ""}` :
         empty("Assign the next ready sheet from Up for Production.") + kotControls(current));
 
-    return workshopSubTabsNav() + heading("", "Workshop", "Released sales orders run oldest first within each priority. Assign production sheets to benches and manage active builds.") +
+    return workshopSubTabsNav() +
       productionQueue() +
       `<div class="split"><div>${panel("", "Workbenches", plan, "plan")}${panel("", "Projects", projectPlan, "plan")}</div>
       ${panel("01C", esc(project?.name || current?.name || "Current Station Check"),
@@ -3183,8 +3187,12 @@ function mountRegister(root) {
       capacity: ["Build Capacity", "Calculate finished luminaires buildable from current component batches."]
     }[inventoryTab] || ["Products · Check Out", ""];
 
-    return invNav +
-      heading("", tabMeta[0], tabMeta[1], (canWrite ? btn("Cart (" + stockCart.size + ")", "stock-cart", "", "primary") : "") + (canReceive ? btn("+ Receive Purchase", "receive") : "")) +
+    const invActions = inventoryTab === "products"
+      ? (canWrite ? btn("Cart (" + stockCart.size + ")", "stock-cart", "", "primary") : "")
+      : inventoryTab === "checkin"
+        ? (canReceive ? btn("+ Receive Purchase", "receive") : "")
+        : "";
+    return `<div class="matrix-subtabs-bar">${invNav}${invActions ? `<div class="matrix-subtabs-actions">${invActions}</div>` : ""}</div>` +
       stats([["Luminaires buildable", capacities.filter(c => c.portions > 0).length], ["Low-stock alerts", low], ["Total Batches", active.length], ["Components listed", db.ingredients.length]]) +
       invBody;
   }
@@ -3418,7 +3426,7 @@ function mountRegister(root) {
     }
     const dbNav = `<nav class="matrix-subtabs" aria-label="Database views">${tabs.map(([id, label]) =>
       `<button type="button" class="tab" data-action="bom-view" data-id="${id}" aria-pressed="${bomView === id}">${esc(label)}</button>`).join("")}</nav>`;
-    return dbNav + heading("", tabMeta[0], tabMeta[1], headerAction) + body;
+    return `<div class="matrix-subtabs-bar">${dbNav}<div class="matrix-subtabs-actions">${headerAction}</div></div>` + body;
   }
 
   function applicationEntries() {
@@ -4425,25 +4433,21 @@ function mountRegister(root) {
 
   function fittingMatrixWorkspace() {
     ensureEnlightenAppLibrary();
-    const activeTab = matrixSubTab === "nomenclature" ? "nomenclature" : "index";
-    const subTabs = [["nomenclature","Nomenclature"],["index","Application Index"]]
-      .map(([id, label]) => `<button type="button" class="tab" data-action="matrix-subtab" data-id="${id}" aria-pressed="${activeTab === id}">${label}</button>`).join("");
-    const nav = `<nav class="matrix-subtabs" aria-label="Application Database views">${subTabs}</nav>`;
-    if (activeTab === "nomenclature") return nav + nomenclature();
-
     const layoutSwitch = `<div class="row between" style="margin:8px 0;flex-wrap:wrap;gap:8px">
       <div class="row" style="gap:6px">
         ${btn("Matrix View", "matrix-layout", "matrix", matrixLayout === "matrix" ? "primary mini" : "mini")}
         ${btn("Application View", "matrix-layout", "application", matrixLayout === "application" ? "primary mini" : "mini")}
+        ${btn("Nomenclature", "matrix-layout", "nomenclature", matrixLayout === "nomenclature" ? "primary mini" : "mini")}
       </div>
       <div class="row" style="gap:6px">
         <span class="muted">${appLibState.fittings.length || "729+"} fitting types · ${(db.productFamilies || []).filter(isRetinaBrandFamily).length} Retina product families</span>
-        ${canWrite ? btn("+ Create Product Family / Upload Spreadsheet", "family-create", "", "primary mini") : ""}
+        ${matrixLayout === "nomenclature" ? btn("Export Nomenclature CSV", "export-nomen-csv", "", "mini") : (canWrite ? btn("+ Create Product Family / Upload Spreadsheet", "family-create", "", "primary mini") : "")}
       </div>
     </div>`;
+    if (matrixLayout === "nomenclature") return layoutSwitch + nomenclature({ showHeading: false });
     const cats = `<div class="row" style="gap:5px;flex-wrap:wrap;margin-bottom:12px">${matrixCategories.map(c =>
       `<button type="button" class="btn mini ${matrixCategory === c ? "primary" : ""}" data-action="matrix-cat" data-id="${esc(c)}" aria-pressed="${matrixCategory === c}">${esc(c)}</button>`).join("")}</div>`;
-    return nav + layoutSwitch + cats + (matrixLayout === "application" ? applicationViewMarkup() : fittingMatrix(matrixCategory));
+    return layoutSwitch + cats + (matrixLayout === "application" ? applicationViewMarkup() : fittingMatrix(matrixCategory));
   }
 
   function openFittingWorkspaceModal(value) {
@@ -4760,7 +4764,7 @@ function mountRegister(root) {
     $("dialog").classList.add("estimate-editor");
   }
 
-  function nomenclature() {
+  function nomenclature({ showHeading = true } = {}) {
     const mappings = db.nomenMappings || {};
     const categories = ["", "DOWNLIGHT", "WALL WASHER", "WALL HIGHLIGHTER", "TEXTURE GRAZER", "UPLIGHT", "LINEAR FLEX [TOP BEND]", "STRETCH CLOTH"];
     const heights = ["", "Single height (3 m)", "Double height (6 m)", "Triple height (9 m)"];
@@ -4818,7 +4822,7 @@ function mountRegister(root) {
 
     const displayNote = filtered.length > 150 ? `<p class="notice" style="margin-top:8px">Showing first 150 of ${filtered.length} matching design codes. Use search or category filter to narrow results.</p>` : "";
 
-    return heading("05 / Technical Nomenclature Register", "Nomenclature database", "Source-derived design code register comprising 458 architectural nomenclature fixtures. Inspect mount geometry, application height, and link to production SKUs.", btn("Export Nomenclature CSV", "export-nomen-csv", "", "primary")) +
+    return (showHeading ? heading("05 / Technical Nomenclature Register", "Nomenclature database", "Source-derived design code register comprising 458 architectural nomenclature fixtures. Inspect mount geometry, application height, and link to production SKUs.", btn("Export Nomenclature CSV", "export-nomen-csv", "", "primary")) : "") +
       stats([
         ["Total Design Codes", NOMENCLATURE_MASTER.length],
         ["Filtered Matching", filtered.length],
@@ -4965,7 +4969,7 @@ function mountRegister(root) {
         panel("06A", "Dispatches Register", rows ? grid(["Dispatch ID &amp; Date", "Station / Project", "Luminaires Assembled", "Total Value", "Manufacturing KOT","Document"], rows) : empty("No completed dispatches yet. Open a workbench, add luminaires, and click Assembly checkout."));
     }
 
-    return (department?.id === "manufacturing" ? workshopSubTabsNav() : "") + heading("06 / Dispatches & Job history", "Dispatches log", "Warehouse FG check-ins, Accounts tax invoicing, Sales payment follow-ups, auto Pickup Requests, and dispatch history.") +
+    return (department?.id === "manufacturing" ? workshopSubTabsNav() : heading("06 / Dispatches & Job history", "Dispatches log", "Warehouse FG check-ins, Accounts tax invoicing, Sales payment follow-ups, auto Pickup Requests, and dispatch history.")) +
       stats([["Total Dispatched", money(totalDispatched)], ["Total Orders", db.sales.length], ["Luminaire Units Built", totalUnits], ["Currency", db.currency]]) +
       warehouseFgInboxPanel() +
       readyDispatchPanel() +
@@ -5657,20 +5661,25 @@ function mountRegister(root) {
     const {rates,rows,subtotal,totals,total} = estimateGst(items,mode);
     const value = cents => esc(money(cents / 100));
     return `<div class="estimate-tax">
-      ${!mode ? '<p>GST treatment pending. Select within state or outside state before issuing.</p>' : ""}
-      <dl><dt>Taxable subtotal</dt><dd>${value(subtotal)}</dd>
-      ${rates.map(([label,rate],i) => `<dt>${label} (${rate}%)</dt><dd>${value(totals[i])}</dd>`).join("")}
-      <dt><strong>Grand total</strong></dt><dd><strong>${value(total)}</strong></dd></dl>
-      <h3>HSN/SAC Summary</h3>
-      <table><thead><tr><th>HSN/SAC</th><th>Taxable amount</th>
-      ${rates.map(([label]) => `<th>${label} rate</th><th>${label} amount</th>`).join("")}
-      <th>Total tax</th></tr></thead><tbody>
-      ${rows.map(row => `<tr><td>${esc(row.hsn)}</td><td>${value(row.taxable)}</td>
-        ${rates.map(([,rate],i) => `<td>${rate}%</td><td>${value(row.taxes[i])}</td>`).join("")}
-        <td>${value(row.total)}</td></tr>`).join("")}
-      </tbody><tfoot><tr><th>Total</th><td>${value(subtotal)}</td>
-        ${totals.map(tax => `<td></td><td>${value(tax)}</td>`).join("")}<td>${value(sum(totals))}</td>
-      </tr></tfoot></table></div>`;
+      <div class="estimate-hsn-pane">
+        <h3>HSN/SAC Summary</h3>
+        <table><thead><tr><th>HSN/SAC</th><th>Taxable amount</th>
+        ${rates.map(([label]) => `<th>${label} rate</th><th>${label} amount</th>`).join("")}
+        <th>Total tax</th></tr></thead><tbody>
+        ${rows.map(row => `<tr><td>${esc(row.hsn)}</td><td>${value(row.taxable)}</td>
+          ${rates.map(([,rate],i) => `<td>${rate}%</td><td>${value(row.taxes[i])}</td>`).join("")}
+          <td>${value(row.total)}</td></tr>`).join("")}
+        </tbody><tfoot><tr><th>Total</th><td>${value(subtotal)}</td>
+          ${totals.map(tax => `<td></td><td>${value(tax)}</td>`).join("")}<td>${value(sum(totals))}</td>
+        </tr></tfoot></table>
+      </div>
+      <div class="estimate-totals-pane">
+        ${!mode ? '<p>GST treatment pending. Select within state or outside state before issuing.</p>' : ""}
+        <dl><dt>Taxable subtotal</dt><dd>${value(subtotal)}</dd>
+        ${rates.map(([label,rate],i) => `<dt>${label} (${rate}%)</dt><dd>${value(totals[i])}</dd>`).join("")}
+        <dt><strong>Grand total</strong></dt><dd><strong>${value(total)}</strong></dd></dl>
+      </div>
+    </div>`;
   }
 
   function documentHTML(doc) {
@@ -5694,14 +5703,17 @@ function mountRegister(root) {
     return format(template.head,{TITLE:title.toUpperCase(),DATE:date}).replace(/<div class="toolbar">.*?<\/div>/,"") + lines +
       format(template.tail,{TOTAL:money(estimateTotal(doc.items) / 100)}) +
       (footer ? `<tr><td colspan="${template.columnCount}">${footer}</td></tr>` : "") + template.terms + template.end.replace("</html>",`<style>
-      .estimate-tax {padding:16px;font:14px Arial,sans-serif;width:min(760px,100%);margin-left:auto;box-sizing:border-box}
-      .estimate-tax dl {display:grid;grid-template-columns:1fr auto;gap:7px 24px;margin:0 0 14px}
-      .estimate-tax dd {margin:0;text-align:right}
-      .estimate-tax table {width:100%;border-collapse:collapse}
-      .estimate-tax th,.estimate-tax td {padding:6px;border:1px solid #bac6c6}
-      .estimate-tax th {background:#e4ebeb}
+      .estimate-tax {display:grid;grid-template-columns:minmax(0,1.55fr) minmax(380px,1fr);gap:40px;align-items:start;padding:24px 8px;font:12pt/1.45 "Fira Code",monospace;width:100%;box-sizing:border-box}
+      .estimate-hsn-pane h3 {margin:0 0 10px;font:700 13pt/1.2 "Fira Code",monospace}
+      .estimate-tax table {width:100%;border-collapse:collapse;font:11pt/1.35 "Fira Code",monospace}
+      .estimate-tax th,.estimate-tax td {padding:8px 10px;border:1px dashed #000}
+      .estimate-tax th {background:#d0e0e3;font-weight:700;text-align:center}
       .estimate-tax td {text-align:right}
-      .estimate-tax td:first-child {text-align:left}
+      .estimate-tax td:first-child {text-align:center;font-weight:700}
+      .estimate-totals-pane {padding-top:6px;margin-left:auto;width:min(520px,100%)}
+      .estimate-totals-pane p {margin:0 0 12px;font-size:11pt}
+      .estimate-tax dl {display:grid;grid-template-columns:1fr auto;gap:9px 28px;margin:0;font-size:12pt}
+      .estimate-tax dd {margin:0;text-align:right;font-weight:700}
       @media screen {
         html, body {height:100%;overflow:hidden}
         .viewport {box-sizing:border-box;height:100%;overflow:auto}
@@ -6481,6 +6493,11 @@ function mountRegister(root) {
       if (directoryOpen) note("");
       render();
       if (directoryOpen) $("screen").querySelector(".department-card")?.focus();
+    },
+    "go-home": () => {
+      if (directoryOpen || !department) return;
+      const homeId = department.pages?.[0];
+      if (homeId != null) actions.page(homeId);
     },
     "department-select": id => {
       const next = find(allowedDepartments || [], id);
@@ -7846,7 +7863,7 @@ function mountRegister(root) {
 
     "matrix-code": value => openFittingWorkspaceModal(value),
     "matrix-subtab": id => { matrixSubTab = id === "nomenclature" ? "nomenclature" : "index"; ensureEnlightenAppLibrary(); render(); },
-    "matrix-layout": id => { matrixLayout = id === "application" ? "application" : "matrix"; ensureEnlightenAppLibrary(); render(); },
+    "matrix-layout": id => { matrixLayout = ["application","nomenclature"].includes(id) ? id : "matrix"; ensureEnlightenAppLibrary(); render(); },
     "matrix-cat": id => { matrixCategory = id; render(); },
     "matrix-app": id => { matrixAppFilter = matrixAppFilter === id ? "" : id; render(); },
     "matrix-app-clear": () => { matrixAppFilter = ""; matrixAppQuery = ""; render(); },

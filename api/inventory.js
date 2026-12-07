@@ -3,6 +3,7 @@ import housingBomMaster from "../server/housing-bom-master.js";
 import housingSupplierAliases from "../server/housing-supplier-aliases.js";
 import housingDatabase from "../server/housing-database.js";
 import housingData from "../server/housing-config-data.js";
+import { applyAccountsMutation, normalizeAccountsData } from "../server/accounts-store.js";
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import pg from 'pg';
@@ -781,7 +782,36 @@ export default async function handler(req,res) {
         });
         const result = await upstream.json();
         if (/Unsupported backend action: accountsSave/i.test(result?.error || '')) {
-          return res.status(503).json({ error: 'Deploy updated apps-script/Accounts.gs and Code.gs in Google Apps Script to persist Accounts changes.' });
+          const loadRes = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'productionLoad', secret, email }),
+            signal: AbortSignal.timeout(18000)
+          });
+          const prod = await loadRes.json();
+          if (!prod.ok || !prod.state) {
+            return res.status(502).json({ error: prod.error || 'Unable to load register for Accounts save.' });
+          }
+          const baseAcc = prod.state.accountsRegister && typeof prod.state.accountsRegister === 'object' ? prod.state.accountsRegister : {};
+          const accRev = Number(baseAcc.__rev) || 0;
+          if (revision !== accRev) {
+            return res.status(409).json({ ok: false, conflict: true, error: 'Accounts data changed elsewhere. Reload and try again.' });
+          }
+          const mutated = applyAccountsMutation(baseAcc, change, email);
+          const nextRevision = accRev + 1;
+          mutated.data.__rev = nextRevision;
+          const nextState = { ...prod.state, accountsRegister: mutated.data };
+          const saveRes = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'productionSave', secret, email, state: nextState, revision: prod.revision }),
+            signal: AbortSignal.timeout(25000)
+          });
+          const saved = await saveRes.json();
+          if (!saved.ok) {
+            return res.status(saved.conflict ? 409 : 400).json({ error: saved.error || 'Accounts save failed.' });
+          }
+          return res.json({ ok: true, revision: nextRevision, data: mutated.data, result: mutated.result, employees: activeEmployees, email });
         }
         return res.status(result.ok ? 200 : result.conflict ? 409 : 400).json({ ...result, employees: activeEmployees, email });
       }
@@ -793,7 +823,17 @@ export default async function handler(req,res) {
       });
       const result = await upstream.json();
       if (/Unsupported backend action: accountsLoad/i.test(result?.error || '')) {
-        return res.json({ ok: true, accountsNeedsScriptDeploy: true, revision: 0, data: null, employees: activeEmployees, email });
+        const loadRes = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'productionLoad', secret, email }),
+          signal: AbortSignal.timeout(18000)
+        });
+        const prod = await loadRes.json();
+        const rawAcc = prod?.state?.accountsRegister;
+        const normalized = normalizeAccountsData(rawAcc);
+        const accRev = Number(rawAcc?.__rev) || 0;
+        return res.json({ ok: true, revision: accRev, data: normalized, employees: activeEmployees, email });
       }
       return res.status(result.ok ? 200 : 400).json({ ...result, employees: activeEmployees, email });
     }
