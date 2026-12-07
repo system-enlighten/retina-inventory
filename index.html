@@ -545,6 +545,7 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
     .d10-hotspot:nth-child(20) {top:85.96%}
 
     .estimate-editor {width:min(1050px,96vw); max-width:96vw}
+    .family-editor-dialog {width:min(1240px,96vw); max-width:96vw; padding:0; border:1px solid var(--ink)}
     .estimate-editor table {min-width:760px}
     .estimate-editor td {vertical-align:top; padding:7px}
     .estimate-editor td input,.estimate-editor td select {margin:0; min-height:32px; padding:5px 7px}
@@ -701,9 +702,12 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
 <script type="module">
 import * as XLSX from 'xlsx';
 import { mountRetinaAccounts, unmountRetinaAccounts } from '/src/accounts/mountAccounts.jsx';
+import { mountRetinaFamilyEditor, unmountRetinaFamilyEditor } from '/src/family/mountFamilyEditor.jsx';
 window.XLSX = XLSX;
 window.mountRetinaAccounts = mountRetinaAccounts;
 window.unmountRetinaAccounts = unmountRetinaAccounts;
+window.mountRetinaFamilyEditor = mountRetinaFamilyEditor;
+window.unmountRetinaFamilyEditor = unmountRetinaFamilyEditor;
 window.dispatchEvent(new Event('retina-accounts-ready'));
 </script>
 <script src="/production/catalogue-data.js"></script>
@@ -1175,6 +1179,7 @@ function mountRegister(root) {
   const stats = entries => `<div class="stats">${entries.map(([label, value]) => `<div class="stat"><small class="draft">${esc(label)}</small><strong>${esc(value)}</strong></div>`).join("")}</div>`;
 
   function modal(title, body, save, label = "Save", sheet = "") {
+    window.unmountRetinaFamilyEditor?.();
     const dialog = $("dialog");
     dialog.className = sheet ? "recipe-sheet" : "";
     const header = sheet ? recipeTitleBlock(title, sheet) : `<div class="draft red">Register / Specification form</div><h2 id="dialog-title">${esc(title)}</h2>`;
@@ -4441,7 +4446,7 @@ function mountRegister(root) {
       </div>
       <div class="row" style="gap:6px">
         <span class="muted">${appLibState.fittings.length || "729+"} fitting types · ${(db.productFamilies || []).filter(isRetinaBrandFamily).length} Retina product families</span>
-        ${matrixLayout === "nomenclature" ? btn("Export Nomenclature CSV", "export-nomen-csv", "", "mini") : (canWrite ? btn("+ Create Product Family / Upload Spreadsheet", "family-create", "", "primary mini") : "")}
+        ${matrixLayout === "nomenclature" ? btn("Export Nomenclature CSV", "export-nomen-csv", "", "mini") : (canWrite ? btn("+ Create Product Family", "family-create", "", "primary mini") : "")}
       </div>
     </div>`;
     if (matrixLayout === "nomenclature") return layoutSwitch + nomenclature({ showHeading: false });
@@ -4471,7 +4476,7 @@ function mountRegister(root) {
 
     const familySection = `<div class="family-section">
       <div class="row between"><h3>Product Families &amp; Variants (${families.length})</h3>
-      ${canWrite ? btn("+ Add Family / Upload Spreadsheet", "family-create", code, "primary mini") : ""}</div>
+      ${canWrite ? btn("+ Add Family", "family-create", code, "primary mini") : ""}</div>
       ${families.length ? grid(["Brand","Family / Model","Variants","Accessories","Multi-level BOM","Actions"], families.map(f => {
         const varCount = (f.models || []).reduce((n, m) => n + Math.max(1, (m.variants || []).length), 0);
         const bomMenu = f.multiBomMenuId ? find(db.menu, f.multiBomMenuId) : null;
@@ -4699,69 +4704,58 @@ function mountRegister(root) {
     const existing = isEdit ? find(db.productFamilies || [], idOrCode) : null;
     const prefillCode = isEdit ? (existing?.fittingCode || "") : normalizeFittingCode(idOrCode);
     const defaultHousings = existing?.housingSerials ? [...existing.housingSerials] : fittingHousings(prefillCode).map(r => String(r[0]).trim());
-    const flatVars = existing ? (existing.models || []).flatMap(m => (m.variants && m.variants.length)
-      ? m.variants.map(v => ({ sku: v.sku || m.article || "", power: v.power || m.power || "", flux: v.flux || m.flux || "", cct: v.configuration?.cct || "", beam: v.configuration?.beam || "", control: v.configuration?.control || "", size: m.size || "", price: v.price || "" }))
-      : [{ sku: m.article || "", power: m.power || "", flux: m.flux || "", cct: "", beam: "", control: "", size: m.size || "", price: "" }])
-      : [{ sku: prefillCode ? prefillCode + "-01" : "", power: "", flux: "", cct: "", beam: "", control: "", size: "", price: "" }];
-    familyEditorState = {
-      id: existing?.id || uid(),
-      brand: existing?.brand || "",
-      family: existing?.family || "",
-      fittingCode: prefillCode,
-      price: existing?.price || "",
-      imageUrl: existing?.imageUrl || "",
-      datasheetUrl: existing?.datasheetUrl || "",
-      notes: existing?.notes || "",
-      multiBomMenuId: existing?.multiBomMenuId || "",
-      housingSerials: [...new Set(defaultHousings)],
-      variants: flatVars,
-      accessories: structuredClone(existing?.accessories || []),
-      importedRows: []
-    };
-    modal(existing ? "Edit Product Family" : "Create Product Family", familyEditorBody(), async () => {
-      const st = familyEditorState;
-      if (!st.brand.trim() || !st.family.trim()) throw Error("Enter Manufacturer/Brand and Product Family.");
-      const cleanVars = st.variants.filter(v => v.sku.trim());
-      if (!cleanVars.length) throw Error("Add at least one variant / SKU.");
-      const cleanAcc = st.accessories.filter(a => a.name.trim()).map(a => ({ name: a.name.trim(), sku: a.sku.trim().toUpperCase(), qty: Number(a.qty) || 1, unit: a.unit.trim() || "pc", note: a.note.trim() }));
-      const codeKey = normalizeFittingCode(st.fittingCode);
-      const record = {
-        id: st.id,
-        fittingCode: codeKey,
-        brand: st.brand.trim(),
-        family: st.family.trim(),
-        model: st.family.trim(),
-        price: st.price,
-        imageUrl: st.imageUrl.trim(),
-        datasheetUrl: st.datasheetUrl.trim(),
-        notes: st.notes.trim(),
-        multiBomMenuId: st.multiBomMenuId,
-        housingSerials: [...new Set(st.housingSerials)],
-        accessories: cleanAcc,
-        models: [{ id: uid(), article: st.family.trim(), size: cleanVars[0]?.size || "", power: cleanVars[0]?.power || "", flux: cleanVars[0]?.flux || "", variants: cleanVars.map(v => ({
-          id: uid(), sku: v.sku.trim(), power: v.power, flux: v.flux, price: v.price,
-          configuration: { cct: v.cct, beam: v.beam, control: v.control }
-        })) }],
-        updatedAt: new Date().toISOString()
-      };
-      await update(data => {
-        data.productFamilies ||= [];
-        const idx = data.productFamilies.findIndex(f => f.id === record.id);
-        if (idx >= 0) data.productFamilies[idx] = record;
-        else data.productFamilies.push(record);
-        if (codeKey) {
-          data.fittingLinks ||= {};
-          const prev = data.fittingLinks[codeKey] || { housingSerials: [], multiBomIds: [] };
-          prev.housingSerials = [...new Set([...(prev.housingSerials || []), ...record.housingSerials])];
-          if (record.multiBomMenuId) prev.multiBomIds = [...new Set([...(prev.multiBomIds || []), record.multiBomMenuId])];
-          data.fittingLinks[codeKey] = prev;
-        }
-      });
-      familyEditorState = null;
-      note("Saved Product Family " + record.family + ".");
-      if (codeKey) setTimeout(() => openFittingWorkspaceModal(codeKey), 0);
-    }, "Save Product Family");
-    $("dialog").classList.add("estimate-editor");
+    const fittingOpts = [...new Set([...(appLibState.fittings || []).map(f => normalizeFittingCode(f.fittingType)), ...NOMENCLATURE_MASTER.map(m => m.code), prefillCode].filter(Boolean))].sort();
+    const housingOpts = (housingDatabase?.rows || []).map(r => [String(r[0]).trim(), `D.${r[0]} · ${r[4] || ""} (${r[5] || ""})`]);
+    const bomOpts = [["", "— None —"], ...(db.menu || []).map(m => [m.id, `${m.name}${m.code ? " (" + m.code + ")" : ""}`])];
+    const dialog = $("dialog");
+    window.unmountRetinaFamilyEditor?.();
+    dialog.className = "family-editor-dialog";
+    dialog.innerHTML = '<div id="retina-family-mount"></div>';
+    if (!dialog.open) dialog.showModal();
+    dialog.onclose = () => window.unmountRetinaFamilyEditor?.();
+    const host = dialog.querySelector("#retina-family-mount");
+    if (typeof window.mountRetinaFamilyEditor !== "function") {
+      host.innerHTML = loadingMessage("Loading product catalogue editor…");
+      return;
+    }
+    window.mountRetinaFamilyEditor(host, {
+      existing: existing ? { ...existing, housingSerials: [...new Set(defaultHousings)] } : { housingSerials: [...new Set(defaultHousings)] },
+      prefillCode,
+      fittingOpts,
+      housingOpts,
+      bomOpts,
+      ingredientOpts: (db.ingredients || []).map(i => ({ id: i.id, name: i.name })),
+      onCancel: () => {
+        window.unmountRetinaFamilyEditor?.();
+        dialog.close();
+      },
+      onSaveFamily: async savedPayload => {
+        const record = {
+          ...savedPayload,
+          id: savedPayload.id || uid(),
+          brand: "Retina",
+          fittingCode: normalizeFittingCode(savedPayload.fittingCode),
+          updatedAt: new Date().toISOString()
+        };
+        await update(data => {
+          data.productFamilies ||= [];
+          const idx = data.productFamilies.findIndex(f => f.id === record.id);
+          if (idx >= 0) data.productFamilies[idx] = record;
+          else data.productFamilies.push(record);
+          if (record.fittingCode) {
+            data.fittingLinks ||= {};
+            const prev = data.fittingLinks[record.fittingCode] || { housingSerials: [], multiBomIds: [] };
+            prev.housingSerials = [...new Set([...(prev.housingSerials || []), ...(record.housingSerials || [])])];
+            if (record.multiBomMenuId) prev.multiBomIds = [...new Set([...(prev.multiBomIds || []), record.multiBomMenuId])];
+            data.fittingLinks[record.fittingCode] = prev;
+          }
+        });
+        window.unmountRetinaFamilyEditor?.();
+        dialog.close();
+        note("Saved Product Family " + record.family + ".");
+        if (record.fittingCode) setTimeout(() => openFittingWorkspaceModal(record.fittingCode), 0);
+      }
+    });
   }
 
   function nomenclature({ showHeading = true } = {}) {

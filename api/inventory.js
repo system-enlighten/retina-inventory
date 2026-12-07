@@ -4,6 +4,7 @@ import housingSupplierAliases from "../server/housing-supplier-aliases.js";
 import housingDatabase from "../server/housing-database.js";
 import housingData from "../server/housing-config-data.js";
 import { applyAccountsMutation, normalizeAccountsData } from "../server/accounts-store.js";
+import { draftProductFromSheet } from "../server/product-ai.js";
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import pg from 'pg';
@@ -836,6 +837,15 @@ export default async function handler(req,res) {
         return res.json({ ok: true, revision: accRev, data: normalized, employees: activeEmployees, email });
       }
       return res.status(result.ok ? 200 : 400).json({ ...result, employees: activeEmployees, email });
+    }
+    if (action === 'familyCatalogueAi') {
+      if (!access.admin && !canSee('manufacturing')) return res.status(403).json({ error: 'Manufacturing access is required.' });
+      try {
+        const draft = await draftProductFromSheet(req.body || {}, process.env);
+        return res.json({ ok: true, ...draft });
+      } catch (err) {
+        return res.status(400).json({ error: err.message || 'Unable to read catalogue.' });
+      }
     }
     if (['crmLoad','crmSave','serviceLoad','serviceSave','productReliability'].includes(action)) {
       const reliability = action === 'productReliability';

@@ -1,0 +1,198 @@
+.retina-family-editor {
+  font: 13px/1.4 var(--body, Inter, sans-serif);
+  color: var(--ink, #132237);
+  background: var(--cream, #f4f1e8);
+  padding: 20px;
+  border-top: 2px solid var(--ink, #132237);
+}
+.retina-family-editor header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.retina-family-editor header h2 {
+  margin: 0;
+  font-size: 22px;
+}
+.retina-family-editor button {
+  font: inherit;
+  padding: 7px 12px;
+  border: 1px solid #174a85;
+  background: #fff;
+  color: #174a85;
+  cursor: pointer;
+}
+.retina-family-editor button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.retina-family-editor button.primary {
+  background: var(--ink, #132237);
+  color: #fff;
+  border-color: var(--ink, #132237);
+}
+.retina-family-editor .family-level-strip {
+  display: flex;
+  gap: 0;
+  margin: 10px 0 0;
+  border-bottom: 2px solid var(--ink, #132237);
+}
+.retina-family-editor .family-level-strip button {
+  border: 0;
+  background: #fff;
+  color: var(--ink, #132237);
+}
+.retina-family-editor .family-level-strip button[aria-pressed="true"] {
+  background: var(--ink, #132237);
+  color: #fff;
+}
+.retina-family-editor .family-sheet-section {
+  background: #fff;
+  border: 1px solid var(--rule, #d2cdc1);
+  margin: 14px 0;
+  padding: 14px;
+}
+.retina-family-editor .family-sheet-section h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  color: var(--ink, #132237);
+}
+.retina-family-editor .family-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.retina-family-editor .family-section-heading h3 {
+  margin: 0;
+}
+.retina-family-editor .manufacturer-family-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.retina-family-editor .manufacturer-family-fields label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.retina-family-editor :is(input:not([type="checkbox"]), select, textarea) {
+  font: inherit;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--rule, #d2cdc1);
+  background: #fff;
+  padding: 7px;
+  color: var(--ink, #132237);
+  font-weight: 400;
+}
+.retina-family-editor input[type="file"] {
+  padding: 5px;
+  font-size: 12px;
+}
+.retina-family-editor .family-common-details {
+  margin: 12px 0;
+  border-top: 1px solid var(--rule, #d2cdc1);
+  padding-top: 10px;
+}
+.retina-family-editor .family-common-details summary {
+  cursor: pointer;
+  color: #174a85;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+.retina-family-editor .manufacturer-family-table {
+  overflow: auto;
+}
+.retina-family-editor .manufacturer-family-table table {
+  border-collapse: collapse;
+  width: 100%;
+  background: #fff;
+  margin-bottom: 10px;
+}
+.retina-family-editor .manufacturer-family-table th,
+.retina-family-editor .manufacturer-family-table td {
+  border: 1px solid var(--rule, #d2cdc1);
+  padding: 6px 8px;
+  text-align: left;
+  min-width: 95px;
+}
+.retina-family-editor .manufacturer-family-table thead th {
+  background: #d2cdc1;
+  border-bottom: 2px solid var(--ink, #132237);
+}
+.retina-family-editor .family-product-columns th:first-child {
+  width: 22%;
+  min-width: 165px;
+}
+.retina-family-editor .family-product-columns td {
+  min-width: 185px;
+}
+.retina-family-editor .family-product-columns thead th button {
+  float: right;
+  padding: 0 7px;
+}
+.retina-family-editor .family-option-table th {
+  width: 170px;
+  background: var(--cream, #f4f1e8);
+}
+.retina-family-editor .family-option-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.retina-family-editor .family-option-buttons button {
+  padding: 5px 8px;
+  border: 1px solid var(--rule, #d2cdc1);
+  color: var(--ink, #132237);
+  background: #fff;
+}
+.retina-family-editor .family-option-buttons button[aria-pressed="true"] {
+  background: var(--ink, #132237);
+  color: #fff;
+  border-color: var(--ink, #132237);
+}
+.retina-family-editor .family-option-buttons button[aria-pressed="mixed"] {
+  background: #e5ecea;
+  border-color: #356c63;
+}
+.retina-family-editor .family-option-add {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  max-width: 180px;
+}
+.retina-family-editor .family-model-image {
+  display: block;
+  width: 100%;
+  height: 82px;
+  object-fit: contain;
+  margin-bottom: 6px;
+}
+.retina-family-editor .family-badge-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.retina-family-editor footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--cream, #f4f1e8);
+  border-top: 1px solid var(--rule, #d2cdc1);
+  margin-top: 16px;
+  padding: 12px 0 4px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  z-index: 2;
+}
