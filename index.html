@@ -5651,6 +5651,57 @@ function mountRegister(root) {
     return {rates,rows,subtotal,totals,total:subtotal + sum(totals)};
   }
 
+  function estimateGstGridRows(items, mode, columnCount = 19) {
+    const {rates,rows,subtotal,totals,total} = estimateGst(items,mode);
+    const value = cents => esc(money(cents / 100));
+    const colCount = Number(columnCount) || 19;
+    const labelSpan = Math.max(1, colCount - 12);
+    const emptyRightCols = Math.max(1, colCount - 10);
+    const titleCell = 'font-family:"Fira Code",monospace;font-size:10pt;font-weight:normal;font-style:normal;color:#000000;background:#ffffff;padding:2px 3px 2px 3px;text-align:left;vertical-align:bottom;white-space:pre;border-top:1px dashed #000000;border-bottom:1px dashed #000000;border-left:1px dashed #000000;border-right:1px dashed #000000';
+    const baseCell = 'font-family:"Fira Code",monospace;font-size:12pt;font-weight:normal;font-style:normal;color:#000000;background:#ffffff;padding:2px 3px 2px 3px;vertical-align:middle;border-top:1px dashed #000000;border-bottom:1px dashed #000000;border-left:1px dashed #000000;border-right:1px dashed #000000';
+    const headerCell = 'font-family:"Fira Code",monospace;font-size:12pt;font-weight:bold;font-style:normal;color:#000000;background:#d0e0e3;padding:2px 3px 2px 3px;text-align:center;vertical-align:middle;white-space:normal;border-top:1px dashed #000000;border-bottom:1px dashed #000000;border-left:1px dashed #000000;border-right:1px dashed #000000';
+    const rightLabelCell = 'font-family:"Fira Code",monospace;font-size:12pt;font-weight:bold;font-style:normal;color:#000000;background:#ffffff;padding:2px 3px 2px 3px;text-align:right;vertical-align:bottom;white-space:pre-wrap;border-top:1px dashed #000000;border-bottom:1px dashed #000000;border-left:1px dashed #000000;border-right:1px dashed #000000';
+    const rightAmountCell = 'font-family:"Fira Code",monospace;font-size:12pt;font-weight:bold;font-style:normal;color:#000000;background:#ffffff;padding:2px 3px 2px 3px;text-align:right;vertical-align:bottom;white-space:nowrap;border-top:1px dashed #000000;border-bottom:1px dashed #000000;border-left:1px dashed #000000;border-right:1px dashed #000000';
+    const grandAmountCell = 'font-family:"Fira Code",monospace;font-size:12pt;font-weight:bold;font-style:normal;color:#000000;background:#ffffff;padding:2px 3px 2px 3px;text-align:right;vertical-align:bottom;white-space:nowrap;border-top:1px dashed #000000;border-bottom:3px solid #000000;border-left:1px dashed #000000;border-right:1px dashed #000000';
+    const hsnCols = rates.length === 2
+      ? [
+          {head:"HSN/SAC",cell:r => esc(r.hsn),total:"Total",align:"center",bold:true},
+          {head:"Taxable Amt",cell:r => value(r.taxable),total:value(subtotal),align:"right"},
+          {head:`${rates[0][0]} (${rates[0][1]}%)`,cell:r => value(r.taxes[0]),total:value(totals[0]),align:"right"},
+          {head:`${rates[1][0]} (${rates[1][1]}%)`,cell:r => value(r.taxes[1]),total:value(totals[1]),align:"right"},
+          {head:"Total Tax",cell:r => value(r.total),total:value(sum(totals)),align:"right",bold:true}
+        ]
+      : [
+          {head:"HSN/SAC",cell:r => esc(r.hsn),total:"Total",align:"center",bold:true},
+          {head:"Taxable Amt",cell:r => value(r.taxable),total:value(subtotal),align:"right"},
+          {head:`${rates[0][0]} Rate`,cell:() => `${rates[0][1]}%`,total:"",align:"center"},
+          {head:`${rates[0][0]} Amt`,cell:r => value(r.taxes[0]),total:value(totals[0]),align:"right"},
+          {head:"Total Tax",cell:r => value(r.total),total:value(sum(totals)),align:"right",bold:true}
+        ];
+    const leftRows = [
+      `<td colspan="10" style="${titleCell}">HSN/SAC SUMMARY</td>`,
+      hsnCols.map(c => `<td colspan="2" style="${headerCell}">${c.head}</td>`).join(""),
+      ...rows.map(r => hsnCols.map(c =>
+        `<td colspan="2" style="${baseCell};text-align:${c.align};white-space:nowrap${c.bold ? ";font-weight:bold" : ""}">${c.cell(r)}</td>`
+      ).join("")),
+      hsnCols.map(c =>
+        `<td colspan="2" style="${baseCell};text-align:${c.align};white-space:nowrap;font-weight:bold">${c.total}</td>`
+      ).join("")
+    ];
+    const emptyLeft = `<td style="${baseCell}"></td>`.repeat(10);
+    const emptyRight = `<td style="${baseCell}"></td>`.repeat(emptyRightCols);
+    const rightRows = [
+      ...rates.map(([label,rate],i) =>
+        `<td colspan="${labelSpan}" style="${rightLabelCell}">Add : ${esc(label)} ${rate}%</td><td style="${rightAmountCell}">${value(totals[i])}</td><td style="${baseCell}"></td>`
+      ),
+      `<td colspan="${labelSpan}" style="${rightLabelCell}">Grand Total</td><td style="${grandAmountCell}">${value(total)}</td><td style="${baseCell}"></td>`
+    ];
+    const count = Math.max(leftRows.length, rightRows.length);
+    return Array.from({length:count}, (_,i) =>
+      `<tr>${leftRows[i] || emptyLeft}${rightRows[i] || emptyRight}</tr>`
+    ).join("");
+  }
+
   function estimateGstMarkup(items, mode) {
     const {rates,rows,subtotal,totals,total} = estimateGst(items,mode);
     const value = cents => esc(money(cents / 100));
@@ -5668,7 +5719,6 @@ function mountRegister(root) {
         </tr></tfoot></table>
       </div>
       <div class="estimate-totals-pane">
-        ${!mode ? '<p>GST treatment pending. Select within state or outside state before issuing.</p>' : ""}
         <dl><dt>Taxable subtotal</dt><dd>${value(subtotal)}</dd>
         ${rates.map(([label,rate],i) => `<dt>${label} (${rate}%)</dt><dd>${value(totals[i])}</dd>`).join("")}
         <dt><strong>Grand total</strong></dt><dd><strong>${value(total)}</strong></dd></dl>
@@ -5691,12 +5741,16 @@ function mountRegister(root) {
       6:item.specs?.country,9:item.specs?.finish,10:item.specs?.ip,
       11:item.specs?.watts,12:item.specs?.beam,13:item.specs?.cct,
       14:item.configuration?.driver,16:doc.invoice ? item.count.toFixed(2) : item.count + " " + estimateUnit(item),17:doc.invoice && !doc.invoice.gstMode ? "" : item.hsn,19:money(item.cents / 100),20:money(item.count * item.cents / 100)})).join("");
-    const footer = doc.invoice ? `<div style="padding:16px;font:14px Arial"><p>Dispatch ${esc(doc.invoice.dispatchId)} · ${esc(doc.invoice.dispatchRef)}</p>
+    const gstRows = (!doc.invoice || doc.invoice.gstMode)
+      ? estimateGstGridRows(doc.items, doc.invoice ? doc.invoice.gstMode : doc.issued.gstMode, template.columnCount || 19)
+      : "";
+    const invoiceNote = doc.invoice ? `<div style="padding:16px;font:14px Arial"><p>Dispatch ${esc(doc.invoice.dispatchId)} · ${esc(doc.invoice.dispatchRef)}</p>
       ${doc.invoice.salesOrderRef ? `<p>Sales order ${esc(doc.invoice.salesOrderRef)}</p>` : ""}
-      <p>${esc(doc.invoice.note || "")}</p><p>Advance applied · ${esc(money(doc.invoice.advanceCents / 100))}</p><p>Balance due · ${esc(money(invoiceBalance(doc.invoice) / 100))}</p></div>${doc.invoice.gstMode ? estimateGstMarkup(doc.items,doc.invoice.gstMode) : ""}` : estimateGstMarkup(doc.items,doc.issued.gstMode);
+      <p>${esc(doc.invoice.note || "")}</p><p>Advance applied · ${esc(money(doc.invoice.advanceCents / 100))}</p><p>Balance due · ${esc(money(invoiceBalance(doc.invoice) / 100))}</p></div>` : "";
     return format(template.head,{TITLE:title.toUpperCase(),DATE:date}).replace(/<div class="toolbar">.*?<\/div>/,"") + lines +
       format(template.tail,{TOTAL:money(estimateTotal(doc.items) / 100)}) +
-      (footer ? `<tr><td colspan="${template.columnCount}">${footer}</td></tr>` : "") + template.terms + template.end.replace("</html>",`<style>
+      gstRows +
+      (invoiceNote ? `<tr><td colspan="${template.columnCount}">${invoiceNote}</td></tr>` : "") + template.terms + template.end.replace("</html>",`<style>
       .estimate-tax {display:grid;grid-template-columns:minmax(0,1.55fr) minmax(380px,1fr);gap:40px;align-items:start;padding:24px 8px;font:12pt/1.45 "Fira Code",monospace;width:100%;box-sizing:border-box}
       .estimate-hsn-pane h3 {margin:0 0 10px;font:700 13pt/1.2 "Fira Code",monospace}
       .estimate-tax table {width:100%;border-collapse:collapse;font:11pt/1.35 "Fira Code",monospace}
