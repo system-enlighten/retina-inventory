@@ -41,6 +41,7 @@ function doPost(e) {
     }
 
     var action = String(input.action || '').trim();
+    if (action === 'accountsLoad' || action === 'accountsSave') return reply_(retinaAccounts_(input));
     if (action === 'rdLoadVault' || action === 'rdSaveVault' || action === 'rdSyncProductIntake') return reply_(retinaRd_(input));
     if (action === 'serviceLoad' || action === 'serviceSave') return reply_(retinaService_(input));
     if (action === 'crmLoad' || action === 'crmSave') return reply_(retinaCrm_(input));

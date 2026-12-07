@@ -1,0 +1,282 @@
+/* Scoped Retina Accounts Styles — matches EnlightenOS Accounts layout with Retina theme tokens */
+.retina-accounts {
+  --studio-ink: var(--ink, #132237);
+  --studio-surface: var(--card, #faf8f2);
+  --studio-paper: var(--cream, #f5f2ea);
+  --studio-rule: var(--rule, #d2cdc1);
+  --studio-accent: var(--sage, #315e4d);
+  --studio-muted: var(--muted, #536174);
+  --studio-body-font: inherit;
+  color: var(--studio-ink);
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.retina-accounts button,
+.retina-accounts input,
+.retina-accounts select,
+.retina-accounts textarea {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--studio-rule);
+  border-radius: 2px;
+  background: #fff;
+  padding: 7px 9px;
+}
+
+.retina-accounts button { cursor: pointer; }
+.retina-accounts button:disabled { opacity: 0.55; cursor: default; }
+.retina-accounts h1.accounts-page-title {
+  margin: 0 0 14px;
+  font-size: clamp(22px, 2.4vw, 30px);
+  font-weight: 600;
+  line-height: 1.15;
+}
+.retina-accounts h2 { margin: 22px 0 8px; font-size: 18px; }
+.retina-accounts h3 { font-size: 15px; margin: 14px 0 8px; }
+
+.retina-accounts .accounts-scroll { overflow-x: auto; margin: 10px 0 16px; }
+.retina-accounts table { border-collapse: collapse; width: 100%; font-size: 13px; background: #fff; text-align: left; }
+.retina-accounts td, .retina-accounts th { padding: 9px; border-bottom: 1px solid var(--studio-rule); vertical-align: top; }
+.retina-accounts .accounts-scroll > table { border: 1px solid var(--studio-rule); }
+.retina-accounts .accounts-scroll th { background: #e7e2d5; font: 600 11px "Fira Code", monospace; border-bottom: 2px solid var(--studio-ink); }
+.retina-accounts tr[data-status="settled"] { background: #e5eee4; }
+.retina-accounts tr[data-status="outstanding"] { color: #962f24; }
+.retina-accounts td:last-child button { white-space: nowrap; }
+.retina-accounts button:not(:disabled):hover { box-shadow: inset 0 -2px var(--studio-accent); }
+
+.retina-accounts .accounts-error { color: #962f24; background: #fff0ec; padding: 8px 12px; border: 1px solid #e6b8b3; margin: 8px 0; font-size: 13px; }
+.retina-accounts .accounts-notice { color: #1b5e20; background: #e8f5e9; padding: 8px 12px; border: 1px solid #c8e6c9; margin: 8px 0; font-size: 13px; }
+.retina-accounts .accounts-setup-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 10px 14px; margin-bottom: 14px; background: #fff7e6; border: 1px solid #e2c98d; border-left: 4px solid #b86a36; font-size: 12px;
+}
+
+.retina-accounts .accounts-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 14px; margin: 12px 0; }
+.retina-accounts .accounts-fields label { display: grid; align-content: start; gap: 4px; font-size: 13px; min-width: 0; }
+.retina-accounts .accounts-fields input,
+.retina-accounts .accounts-fields select,
+.retina-accounts .accounts-fields textarea { width: 100%; box-sizing: border-box; }
+.retina-accounts .accounts-form, .retina-accounts .accounts-preview { margin: 16px 0; padding: 16px; border: 1px solid var(--studio-rule); background: var(--studio-surface); }
+.retina-accounts .accounts-form fieldset { padding: 0; border: 0; min-width: 0; }
+.retina-accounts .accounts-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.retina-accounts .accounts-actions button:first-child,
+.retina-accounts button.accounts-overview-primary { background: var(--studio-ink); color: #fff; border-color: var(--studio-ink); }
+.retina-accounts .accounts-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+.retina-accounts .accounts-toolbar label { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+/* Horizontal Sub-tabs */
+.retina-accounts .accounts-banking-tabs {
+  display: flex; overflow-x: auto; margin: 0 0 16px; border-bottom: 1px solid var(--studio-rule); background: #fff;
+}
+.retina-accounts .accounts-banking-tabs button {
+  flex: none; padding: 10px 16px; border: 0; border-bottom: 3px solid transparent; border-radius: 0; font-size: 12px; font-weight: 600; background: #fff;
+}
+.retina-accounts .accounts-banking-tabs button[aria-pressed="true"] {
+  background: var(--studio-ink); color: #fff; border-bottom-color: #8fd6e8;
+}
+
+/* Home Dashboard */
+.retina-accounts .accounts-overview-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 0 0 12px; }
+.retina-accounts .accounts-period-control { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
+.retina-accounts .accounts-overview-lead { display: grid; grid-template-columns: minmax(0, 2fr) minmax(290px, 1fr); gap: 16px; margin-bottom: 16px; align-items: start; }
+.retina-accounts .accounts-cash-lead { display: grid; grid-template-columns: minmax(200px, .75fr) minmax(0, 1.8fr); background: #fff; border: 1px solid var(--studio-rule); min-width: 0; }
+.retina-accounts .accounts-cash-position { border-inline-end: 1px solid var(--studio-rule); padding: 14px; min-width: 0; }
+.retina-accounts .accounts-cash-lead h2 { margin: 0 0 8px; font-size: 17px; }
+.retina-accounts .accounts-cash-position > strong { display: block; font-size: clamp(18px, 1.8vw, 25px); font-variant-numeric: tabular-nums; }
+.retina-accounts .accounts-cash-position small,
+.retina-accounts .accounts-cash-position dt { color: var(--studio-muted); font-size: 12px; }
+.retina-accounts .accounts-cash-position dl { margin: 10px 0 0; }
+.retina-accounts .accounts-cash-position dl > div { display: flex; justify-content: space-between; gap: 4px 8px; border-top: 1px solid var(--studio-rule); padding-block: 6px; font-size: 12px; }
+.retina-accounts .accounts-cash-position dd,
+.retina-accounts .accounts-month-summary dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.retina-accounts .accounts-monthly-flow { padding: 14px; min-width: 0; }
+.retina-accounts .accounts-overview-grid,
+.retina-accounts .accounts-gst-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+.retina-accounts .accounts-gst-grid { grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); align-items: start; }
+.retina-accounts .accounts-overview-card { min-width: 0; border: 1px solid var(--studio-rule); background: #fff; }
+.retina-accounts .accounts-overview-card.is-wide { grid-column: 1 / -1; }
+.retina-accounts .accounts-overview-card > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--studio-rule); background: var(--studio-surface); }
+.retina-accounts .accounts-overview-card > header h2 { margin: 0; font-size: 16px; }
+.retina-accounts .accounts-overview-body { padding: 14px; font-size: 13px; }
+.retina-accounts .accounts-overview-inline { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+.retina-accounts .accounts-overview-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(9ch, max-content); border: 1px solid var(--studio-rule); }
+.retina-accounts .accounts-overview-list li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; border-bottom: 1px solid var(--studio-rule); }
+.retina-accounts .accounts-overview-list li:last-child { border-bottom: 0; }
+.retina-accounts .accounts-overview-list li > * { padding: 7px 10px; }
+.retina-accounts .accounts-overview-list li > strong { border-inline-start: 1px solid var(--studio-rule); text-align: right; font-variant-numeric: tabular-nums; }
+.retina-accounts .accounts-attention-list { list-style: none; padding: 0; margin: 0; }
+.retina-accounts .accounts-attention-list button { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; width: 100%; background: #fff; text-align: left; border: 0; border-bottom: 1px solid var(--studio-rule); padding: 9px 0; font-size: 12px; align-items: center; }
+.retina-accounts .accounts-attention-list li:last-child button { border-bottom: 0; }
+.retina-accounts .accounts-attention-list small { display: block; color: var(--studio-muted); }
+.retina-accounts .accounts-attention-list [data-alert="true"] { color: #9a451b; }
+
+.retina-accounts .accounts-chart-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; margin: 6px 0; }
+.retina-accounts .accounts-chart-legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; background: var(--studio-accent); }
+.retina-accounts .accounts-chart-legend span + span::before { background: #b86a36; }
+.retina-accounts .accounts-chart { display: grid; gap: 4px; margin: 4px 0 8px; }
+.retina-accounts .accounts-chart > div { text-align: center; min-width: 0; }
+.retina-accounts .accounts-chart-bars { position: relative; height: 110px; border-bottom: 1px solid var(--studio-rule); background: repeating-linear-gradient(to top, transparent 0, transparent calc(25% - 1px), var(--studio-rule) calc(25% - 1px), var(--studio-rule) 25%); }
+.retina-accounts .accounts-chart-bars span { position: absolute; left: 12%; width: 34%; background: var(--studio-accent); }
+.retina-accounts .accounts-chart-bars span + span { left: 51%; background: #b86a36; }
+.retina-accounts .accounts-chart small { display: block; font-size: 10px; line-height: 1.3; margin-top: 4px; }
+.retina-accounts .accounts-month-bar { padding: 0; width: 100%; display: block; border-color: transparent; background: transparent; }
+.retina-accounts .accounts-month-bar[aria-pressed="true"] { background: var(--studio-surface); border-color: var(--studio-accent); }
+.retina-accounts .accounts-month-bar .accounts-chart-bars { height: 72px; }
+.retina-accounts .accounts-month-summary { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--studio-rule); font-size: 12px; }
+.retina-accounts .accounts-month-summary dl { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0 0; }
+.retina-accounts .accounts-chart-values { font-size: 12px; margin-top: 6px; }
+
+/* Payment Dashboard & Project Billing */
+.retina-accounts .payment-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-bottom: 16px; }
+.retina-accounts .payment-kpi { padding: 14px; border: 1px solid var(--studio-rule); border-top: 2px solid var(--studio-accent); background: #fff; }
+.retina-accounts .payment-kpi small { display: block; color: var(--studio-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+.retina-accounts .payment-kpi strong { display: block; font-size: 20px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.retina-accounts .payment-sheet-scroll { overflow: auto; max-height: 68dvh; border: 1px solid var(--studio-rule); background: #fff; }
+.retina-accounts table.payment-sheet { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; }
+.retina-accounts .payment-sheet :is(th, td) { padding: 6px 9px; border-right: 1px solid var(--studio-rule); border-bottom: 1px solid var(--studio-rule); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.retina-accounts .payment-sheet thead th { position: sticky; top: 0; z-index: 2; background: #e7e2d5; border-bottom: 2px solid var(--studio-ink); }
+.retina-accounts .payment-sheet tr > :first-child,
+.retina-accounts .payment-sheet tr:not(.payment-sheet-totals) > :nth-child(-n+3) { text-align: left; }
+.retina-accounts .payment-sheet-totals :is(th, td) { background: #e5ece8; border-top: 2px solid var(--studio-accent); font-weight: 700; }
+
+.retina-accounts .project-billing-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 14px; border: 1px solid var(--studio-rule); border-top: 2px solid var(--studio-accent); background: #fff; }
+.retina-accounts .project-billing-summary > div { padding: 10px 14px; }
+.retina-accounts .project-billing-summary > div + div { border-inline-start: 1px solid var(--studio-rule); }
+.retina-accounts .project-billing-summary dt { font-size: 12px; color: var(--studio-muted); }
+.retina-accounts .project-billing-summary dd { margin: 4px 0 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.retina-accounts .project-billing-scroll { overflow: auto; max-height: 70dvh; border: 1px solid var(--studio-rule); background: #fff; }
+.retina-accounts .project-billing-table { width: max-content; min-width: 100%; font-size: 12px; }
+.retina-accounts .project-billing-table thead th { position: sticky; top: 0; z-index: 2; background: #e7e2d5; border-bottom: 2px solid var(--studio-ink); }
+.retina-accounts .project-billing-table :is(input, textarea) { width: 130px; padding: 4px 6px; font-size: 12px; }
+
+/* Debit / Credit */
+.retina-accounts .design-transaction-form { max-width: 920px; background: #fff; border: 1px solid var(--studio-rule); margin: 16px auto; }
+.retina-accounts .design-transaction-form header { padding: 18px 22px; background: var(--studio-ink); color: #fff; }
+.retina-accounts .design-transaction-form header h2 { margin: 4px 0 0; color: #fff; }
+.retina-accounts .design-transaction-form fieldset { padding: 18px 22px; border: 0; }
+.retina-accounts .transaction-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; }
+.retina-accounts .transaction-fields label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+.retina-accounts .transaction-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; font-size: 12px; }
+.retina-accounts .transaction-toolbar button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 4px 9px; border: 1px solid #24568a; background: #fff; color: #24568a; }
+.retina-accounts .transaction-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 10px 0; padding: 10px; background: #f8f7f2; border: 1px solid var(--studio-rule); font-size: 12px; }
+.retina-accounts .transaction-filters > label { display: grid; gap: 4px; }
+.retina-accounts .transaction-filters details { position: relative; }
+.retina-accounts .transaction-filters summary { cursor: pointer; padding: 6px 8px; border: 1px solid var(--studio-rule); background: #fff; list-style: none; }
+.retina-accounts .transaction-filter-options { position: absolute; z-index: 5; left: 0; min-width: 190px; max-height: 220px; overflow: auto; padding: 8px; background: #fff; border: 1px solid var(--studio-rule); box-shadow: 0 4px 12px #14223826; }
+.retina-accounts .transaction-filter-options label { display: flex; align-items: center; gap: 7px; padding: 4px 0; }
+.retina-accounts .transaction-direction.debit { display: inline-block; padding: 4px 8px; border-radius: 3px; font-size: 12px; background: #f7eee8; color: #875237; }
+.retina-accounts .transaction-direction.credit { display: inline-block; padding: 4px 8px; border-radius: 3px; font-size: 12px; background: #e8f1ed; color: #35685a; }
+.retina-accounts .transaction-status { display: inline-block; padding: 4px 8px; border-radius: 3px; font-size: 12px; background: #f3efe5; color: #786741; }
+.retina-accounts .transaction-status.matched { background: #e8f1ed; color: #35685a; }
+.retina-accounts .transaction-review-grid { border: 1px solid var(--studio-rule); background: #fff; margin: 12px 0; }
+.retina-accounts .transaction-review-scroll-control { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: #f0ede4; border-bottom: 1px solid var(--studio-rule); font-size: 12px; font-weight: 600; }
+.retina-accounts .transaction-review-scroll-control input[type="range"] { flex: 1; padding: 0; border: 0; background: transparent; }
+.retina-accounts .transaction-review-viewport { max-height: 55vh; overflow: auto; }
+.retina-accounts .transaction-import { border: 1px solid var(--studio-rule); padding: 14px; background: var(--studio-surface); margin: 12px 0; }
+.retina-accounts .transaction-actions { white-space: nowrap; display: flex; gap: 4px; }
+.retina-accounts .transaction-actions .transaction-delete { color: #a23424; border-color: var(--studio-rule); }
+
+/* Banking Reconciliation */
+.retina-accounts .accounts-reconciliation { border: 1px solid var(--studio-rule); background: #fff; min-width: 0; }
+.retina-accounts .reconcile-header { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 12px 16px; border-bottom: 1px solid var(--studio-rule); flex-wrap: wrap; }
+.retina-accounts .reconcile-bank-label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.retina-accounts .reconcile-bank-label select { font-size: 15px; font-weight: 600; }
+.retina-accounts .reconcile-inline-balance { display: flex; align-items: baseline; gap: 8px; }
+.retina-accounts .reconcile-inline-balance strong { font-size: 16px; }
+.retina-accounts .reconcile-views { display: flex; flex-wrap: wrap; background: var(--studio-surface); padding: 6px 10px; gap: 6px; border-bottom: 1px solid var(--studio-rule); }
+.retina-accounts .reconcile-views button { border-color: transparent; background: transparent; padding: 7px 12px; font-size: 13px; }
+.retina-accounts .reconcile-views button[aria-pressed="true"] { background: #fff; border-color: var(--studio-rule); font-weight: 600; }
+.retina-accounts .reconcile-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.retina-accounts .reconcile-layout.has-panel { grid-template-columns: minmax(380px, 1.15fr) minmax(350px, .85fr); }
+.retina-accounts .reconcile-list-toolbar { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--studio-rule); flex-wrap: wrap; }
+.retina-accounts .reconcile-row-open { padding: 0; border: 0; background: transparent; text-align: left; display: grid; gap: 3px; width: 100%; }
+.retina-accounts .reconcile-row-open strong { color: var(--studio-accent); }
+.retina-accounts .reconcile-status { font-size: 12px; color: #a05d37; }
+.retina-accounts .reconcile-status.done { color: #357264; }
+.retina-accounts tr.reconcile-exact-match:not(.is-selected) > td { background: #fff2c9; }
+.retina-accounts tr.reconcile-confirmed-match > td { background: #e3f1e5; }
+.retina-accounts tr.is-selected > td { background: #edf2ef; }
+.retina-accounts .reconcile-panel { border-left: 1px solid var(--studio-rule); background: #fff; display: flex; flex-direction: column; min-height: 540px; max-height: 82vh; position: sticky; top: 12px; }
+.retina-accounts .reconcile-panel > header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--studio-rule); padding: 0 12px; }
+.retina-accounts .reconcile-panel [role="tablist"] { display: flex; gap: 10px; }
+.retina-accounts .reconcile-panel [role="tab"] { font-size: 11px; text-transform: uppercase; font-weight: 600; padding: 14px 4px 12px; border: 0; background: transparent; border-bottom: 3px solid transparent; }
+.retina-accounts .reconcile-panel [role="tab"][aria-selected="true"] { border-bottom-color: var(--studio-accent); }
+.retina-accounts .reconcile-selected-summary { padding: 12px 16px; background: var(--studio-surface); border-bottom: 1px solid var(--studio-rule); font-size: 12px; }
+.retina-accounts .reconcile-panel-content { flex: 1; overflow: auto; padding: 12px 16px; }
+.retina-accounts .reconcile-panel-content form { display: grid; gap: 10px; }
+.retina-accounts .reconcile-panel-content form label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; }
+.retina-accounts .reconcile-panel > footer { border-top: 1px solid var(--studio-rule); padding: 10px 16px; background: #fff; }
+.retina-accounts .reconcile-match { display: flex; justify-content: space-between; gap: 12px; width: 100%; border: 1px solid var(--studio-rule); text-align: left; padding: 10px 12px; margin-bottom: 8px; background: #fff; align-items: center; }
+.retina-accounts .reconcile-match.selected { background: #f0f8f2; border-color: #248065; }
+.retina-accounts .reconcile-bank-totals { display: flex; flex-wrap: wrap; gap: 16px 28px; margin: 12px 0; }
+.retina-accounts .reconcile-bank-totals > div,
+.retina-accounts .accounts-bank-totals > div { display: flex; align-items: center; gap: 10px; }
+.retina-accounts .accounts-bank-totals { display: flex; flex-wrap: wrap; gap: 16px 28px; }
+.retina-accounts .accounts-bank-totals svg { background: #e7ede8; color: var(--studio-accent); width: 36px; height: 36px; padding: 8px; box-sizing: border-box; }
+.retina-accounts .accounts-bank-totals strong { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+
+/* Chart of Accounts & Party Ledger */
+.retina-accounts .accounts-chart-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
+.retina-accounts .accounts-chart-groups > details { min-width: 0; border: 1px solid var(--studio-rule); background: #fff; }
+.retina-accounts .accounts-chart-groups > .accounts-chart-equity { grid-column: 1 / -1; }
+.retina-accounts .accounts-chart-groups summary { cursor: pointer; padding: 8px 12px; font-weight: 700; background: var(--studio-surface); }
+.retina-accounts .accounts-chart-children { padding: 0 10px 8px; }
+
+.retina-accounts .invoice-workspace { display: grid; grid-template-columns: minmax(225px, 26%) minmax(0, 1fr); border: 1px solid var(--studio-rule); background: #fff; min-height: 62vh; }
+.retina-accounts .invoice-list { border-right: 1px solid var(--studio-rule); max-height: 80dvh; overflow: auto; }
+.retina-accounts .invoice-list header { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--studio-rule); }
+.retina-accounts .invoice-list header h2 { margin: 0; }
+.retina-accounts .invoice-search { width: calc(100% - 24px); margin: 10px 12px; font-size: 12px; }
+.retina-accounts button.invoice-list-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; text-align: left; width: 100%; border: 0; border-top: 1px solid var(--studio-rule); padding: 10px 14px; background: #fff; }
+.retina-accounts button.invoice-list-row[aria-current="true"] { background: #e7ede8; box-shadow: inset 3px 0 var(--studio-accent); }
+.retina-accounts .invoice-detail { min-width: 0; background: var(--studio-surface); }
+.retina-accounts .invoice-detail-heading { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: #fff; border-bottom: 1px solid var(--studio-rule); }
+.retina-accounts .invoice-detail-heading h2 { margin: 0; }
+.retina-accounts .party-ledger-content { padding: 14px 16px; overflow: auto; }
+.retina-accounts .party-ledger-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.retina-accounts .party-ledger-totals > div { background: #fff; border: 1px solid var(--studio-rule); padding: 8px 10px; }
+.retina-accounts .party-ledger-totals dt { font-size: 11px; color: var(--studio-muted); }
+.retina-accounts .party-ledger-totals dd { margin: 3px 0 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Financial Reports & Balance Sheet */
+.retina-accounts .financial-report-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 12px 0; }
+.retina-accounts .financial-report-metrics button { display: grid; gap: 4px; text-align: left; padding: 12px; border: 1px solid var(--studio-rule); border-top: 2px solid var(--studio-accent); background: #fff; }
+.retina-accounts .financial-report-metrics strong { font-size: 19px; font-variant-numeric: tabular-nums; }
+.retina-accounts .financial-report-section-head { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; gap: 8px; flex-wrap: wrap; }
+.retina-accounts .accounts-balance-sheet { margin-top: 16px; background: #fff; border: 1px solid var(--studio-rule); border-top: 3px solid var(--studio-ink); }
+.retina-accounts .accounts-balance-sheet header { position: relative; display: grid; justify-items: center; gap: 4px; padding: 18px 14px; }
+.retina-accounts .accounts-balance-sheet header button { position: absolute; right: 14px; top: 14px; }
+.retina-accounts .balance-sheet-group th { background: #e7ede8; text-align: left; }
+.retina-accounts .balance-sheet-account th { font-weight: 400; padding-left: 24px; text-align: left; }
+.retina-accounts .balance-sheet-total > * { background: var(--studio-ink); color: #fff; font-weight: 700; }
+.retina-accounts .trial-head-link { border: 0 !important; background: transparent !important; color: #174a85 !important; text-decoration: underline; padding: 0 !important; font-weight: 600; }
+.retina-accounts .trial-ledger { background: #fff; border: 1px solid var(--studio-rule); padding: 16px; margin-top: 16px; }
+.retina-accounts tr[data-status="report-total"] td { background: #e7ede8; font-weight: 700; }
+
+/* Tasks, Petty Cash & Timeline */
+.retina-accounts .accounts-tasks-board { display: grid; grid-template-columns: minmax(290px, .95fr) minmax(0, 1.05fr); gap: 16px; align-items: start; }
+.retina-accounts .accounts-tasks-panel { min-width: 0; border: 1px solid var(--studio-rule); border-top: 2px solid var(--studio-ink); background: var(--studio-surface); }
+.retina-accounts .accounts-tasks-panel-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--studio-rule); gap: 8px; flex-wrap: wrap; }
+.retina-accounts .accounts-tasks-panel-header h2 { margin: 0; font-size: 16px; }
+.retina-accounts .accounts-period-list { list-style: none; margin: 0; padding: 0; }
+.retina-accounts .accounts-period-list > li { display: flex; justify-content: space-between; align-items: center; gap: 10px 16px; padding: 12px 16px; border-top: 1px solid var(--studio-rule); flex-wrap: wrap; }
+.retina-accounts .accounts-period-list > li:first-child { border-top: 0; }
+.retina-accounts .accounts-task-status { padding: 2px 7px; background: #eae7dd; border-radius: 3px; font-size: 11px; font-weight: 600; }
+.retina-accounts .accounts-task-status[data-status="Overdue"] { color: #813521; background: #f5e4d8; }
+.retina-accounts .accounts-task-status[data-status="In Progress"],
+.retina-accounts .accounts-task-status[data-status="Completed"] { color: #254c3c; background: #e3ede5; }
+.retina-accounts .accounts-gst-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin: 12px 0; }
+.retina-accounts .accounts-gst-steps > div { border: 1px solid var(--studio-rule); border-top: 2px solid var(--studio-ink); padding: 10px; background: var(--studio-surface); }
+
+@media (max-width: 960px) {
+  .retina-accounts .accounts-overview-lead,
+  .retina-accounts .accounts-overview-grid,
+  .retina-accounts .accounts-gst-grid,
+  .retina-accounts .accounts-chart-groups,
+  .retina-accounts .accounts-tasks-board,
+  .retina-accounts .reconcile-layout.has-panel,
+  .retina-accounts .invoice-workspace { grid-template-columns: minmax(0, 1fr); }
+  .retina-accounts .project-billing-summary { grid-template-columns: 1fr; }
+  .retina-accounts .transaction-fields { grid-template-columns: 1fr; }
+}

@@ -752,6 +752,51 @@ export default async function handler(req,res) {
         .map(type=>components.find(component=>component.types.includes(type))?.long_name).find(Boolean);
       return res.json({ok:true,area:area || ''});
     }
+    if (['accountsLoad', 'accountsSave'].includes(action)) {
+      if (!access.admin && !canSee('accounts')) return res.status(403).json({ error: 'Accounts department access is required.' });
+      const { RETINA_SCRIPT_URL: url, RETINA_SHARED_SECRET: secret } = process.env;
+      if (!url || !secret) return res.status(503).json({ error: 'Apps Script is not configured.' });
+      const activeEmployees = users
+        .filter(u => String(u.Status || u.status || '').toLowerCase() === 'active')
+        .map((u, idx) => ({
+          id: String(u['Employee Email'] || u.Email || u.email || `EMP-${idx + 1}`).toLowerCase(),
+          name: String(u.Name || u['Employee Name'] || u['Full Name'] || u['Employee Email'] || u.Email || '').trim(),
+          email: String(u['Employee Email'] || u.Email || u.email || '').toLowerCase(),
+          department: String(u.Department || u.department || u.Departments || 'Retina').trim(),
+          role: String(u.Role || u.role || 'Team member').trim()
+        }));
+      if (action === 'accountsSave') {
+        const { revision, change } = req.body || {};
+        if (!Number.isSafeInteger(revision) || revision < 0 || !change || typeof change !== 'object' || Array.isArray(change)) {
+          return res.status(400).json({ error: 'Invalid Accounts update.' });
+        }
+        if (Buffer.byteLength(JSON.stringify(change), 'utf8') > 1500000) {
+          return res.status(413).json({ error: 'Accounts payload exceeds upload limit.' });
+        }
+        const upstream = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action, secret, email, revision, change }),
+          signal: AbortSignal.timeout(25000)
+        });
+        const result = await upstream.json();
+        if (/Unsupported backend action: accountsSave/i.test(result?.error || '')) {
+          return res.status(503).json({ error: 'Deploy updated apps-script/Accounts.gs and Code.gs in Google Apps Script to persist Accounts changes.' });
+        }
+        return res.status(result.ok ? 200 : result.conflict ? 409 : 400).json({ ...result, employees: activeEmployees, email });
+      }
+      const upstream = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'accountsLoad', secret, email }),
+        signal: AbortSignal.timeout(18000)
+      });
+      const result = await upstream.json();
+      if (/Unsupported backend action: accountsLoad/i.test(result?.error || '')) {
+        return res.json({ ok: true, accountsNeedsScriptDeploy: true, revision: 0, data: null, employees: activeEmployees, email });
+      }
+      return res.status(result.ok ? 200 : 400).json({ ...result, employees: activeEmployees, email });
+    }
     if (['crmLoad','crmSave','serviceLoad','serviceSave','productReliability'].includes(action)) {
       const reliability = action === 'productReliability';
       if (!(reliability ? (canSee('manufacturing') || Boolean(rdCookiePayload)) : canSee('sales'))) return res.status(403).json({error:'Sales access is required.'});
