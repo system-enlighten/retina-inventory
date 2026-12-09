@@ -1021,7 +1021,7 @@ function mountRegister(root) {
     return productionLoad;
   }
 
-  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Home", "POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Production Purchases", "CRM", "Service Management", "Bills", "Product Onboarding", "Purchase Orders", "General Purchase Requests", "Product Reliability", "R&D Projects", "Teams & Access", "Sales Orders", "", "", "", "Home", "Payment Dashboard", "Projects & Clients", "Debit / Credit", "Petty Cash Reconciliation", "Banking", "Chart of Accounts", "Party Ledger", "Financial Reports", "GST", "Payroll", "Performance", "Timeline", "Tasks"];
+  const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Home", "POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Purchase Request", "CRM", "Service Management", "Bills", "Product Onboarding", "Purchase Orders", "General Purchase Requests", "Product Reliability", "R&D Projects", "Teams & Access", "Sales Orders", "", "", "", "Home", "Payment Dashboard", "Projects & Clients", "Debit / Credit", "Petty Cash Reconciliation", "Banking", "Chart of Accounts", "Party Ledger", "Financial Reports", "GST", "Payroll", "Performance", "Timeline", "Tasks"];
   const accountsNavigation = [
     { group: "OVERVIEW & BILLING", items: [
       { page: 31, label: "Payment Dashboard" },
@@ -1040,7 +1040,7 @@ function mountRegister(root) {
     { group: "COMPLIANCE & OPERATIONS", items: [
       { page: 39, label: "GST" },
       { page: 5, label: "Dispatch Register" },
-      { page: 22, label: "General Purchase Request" }
+      { page: 22, label: "General Purchase Requests" }
     ]},
     { group: "PEOPLE & WORK", items: [
       { page: 40, label: "Payroll" },
@@ -1079,7 +1079,7 @@ function mountRegister(root) {
     {id:"manufacturing", name:"Manufacturing Operations", scope:"Workshop, inventory, BOMs and teams", pages:[...new Set(manufacturingNavigation.flatMap(section => [section.page,...(section.children || []).map(child => child.page)])),3,13,16,5]},
     {id:"marketing", name:"Marketing", scope:"Campaigns and brand materials", pages:[3]},
     {id:"sales", name:"Sales & Distribution", scope:"Billing, distribution and after-sales service", pages:[10,...salesNavigation.flatMap(section => [section.page,...(section.children || []).map(child => child.page)])]},
-    {id:"purchase", name:"Purchase & Supply Chain", scope:"Suppliers, purchasing and receiving", pages:[1,21,22,14,15,16]},
+    {id:"purchase", name:"Purchase & Supply Chain", scope:"Suppliers, purchasing and receiving", pages:[1,21,14,15,16]},
     {id:"accounts", name:"Accounts", scope:"Ledger, payments and reporting", pages:[30,...accountsNavigation.flatMap(g => g.items.map(i => i.page))]},
     {id:"legal", name:"Patent & Legal Team", scope:"Patents, IP and contracts", pages:[]},
     {id:"hr", name:"HR & Team Building", scope:"Recruitment, onboarding and training", pages:[]}
@@ -1686,7 +1686,7 @@ function mountRegister(root) {
     const tabs = [
       [7, "Workbenches"],
       [13, "Production Sheets"],
-      [16, "Production Purchases"],
+      [16, "Purchase Request"],
       [5, "Dispatch Register"]
     ];
     const nav = `<nav class="matrix-subtabs" aria-label="Workshop views">${tabs.map(([id, label]) =>
@@ -1858,7 +1858,7 @@ function mountRegister(root) {
       }
       return draft.status || "Requested";
     };
-    return (department?.id === "manufacturing" ? workshopSubTabsNav() : heading("", "Production Purchases", "Shortage purchase requests raised from multi-level BOM checks on production sheets.")) + stockOrdersPanel("Purchase") +
+    return (department?.id === "manufacturing" ? workshopSubTabsNav() : heading("", "Purchase Request", "Shortage purchase requests raised from multi-level BOM checks on production sheets.")) + stockOrdersPanel("Purchase") +
       (requests.length ? requests.slice().reverse().map(draft => {
         const po = draft.poId ? orders.find(o => o.id === draft.poId) : orders.find(o => (o.prRefs || []).includes(draft.ref));
         const st = statusFor(draft, po);
