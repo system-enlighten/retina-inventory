@@ -1069,12 +1069,11 @@ function mountRegister(root) {
   };
   const salesNavigation = [
     {page:17,label:"CRM"},
-    {page:11,label:"POS"},
+    {page:11,label:"POS",children:[{page:3,label:"Catalogue"}]},
     {page:8,label:"Estimates"},
     {page:26,label:"Sales Orders"},
-    {page:3,label:"Catalogue"},
-    {page:5,label:"Dispatch"},
-    {page:18,label:"Service Management"}
+    {page:5,label:"Dispatch Register"},
+    {page:18,label:"Service Requests"}
   ];
   const departments = [
     {id:"manufacturing", name:"Manufacturing Operations", scope:"Workshop, inventory, BOMs and teams", pages:[...new Set(manufacturingNavigation.flatMap(section => [section.page,...(section.children || []).map(child => child.page)])),3,13,16,5]},
