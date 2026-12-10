@@ -151,7 +151,7 @@ export default function DebitCreditTransactions({
         setMessage('Transaction updated.');
       } else {
         const res = await onSaveMutation({ type: 'importTransactions', rows: normalized, autoMatch });
-        setMessage(`${res.imported || normalized.length} transaction(s) saved · ${res.duplicates || 0} duplicates skipped · ${res.matched || 0} bank lines matched.`);
+        setMessage(`${res.imported ?? normalized.length} transaction(s) saved · ${res.duplicates || 0} duplicates skipped · ${res.matched || 0} bank lines matched.`);
       }
       setForm(null);
       setPreview(null);
