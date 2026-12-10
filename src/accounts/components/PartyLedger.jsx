@@ -254,7 +254,7 @@ export default function PartyLedger({ data, bridge, onSaveMutation, readOnly, bu
                 </div>
               </dl>
 
-              <div className="accounts-scroll">
+              <div className="party-ledger-table-wrap">
                 <table className="party-ledger-table">
                   <colgroup>
                     {[9, 28, 22, 10, 15, 16].map((width, i) => <col key={i} style={{ width: `${width}%` }} />)}
@@ -262,7 +262,10 @@ export default function PartyLedger({ data, bridge, onSaveMutation, readOnly, bu
                   <thead>
                     <tr>{ledgerHeaders.map(header => <th scope="col" key={header}>{header}</th>)}</tr>
                   </thead>
-                  <tbody>{ledgerRows.map(renderLedgerRow)}</tbody>
+                  <tbody>{ledgerRows.map((row, index) => {
+                    const repeatedDate = index > 1 && row[0] === ledgerRows[index - 1][0];
+                    return renderLedgerRow(repeatedDate ? ['', ...row.slice(1)] : row, index);
+                  })}</tbody>
                   <tfoot>{ledgerFooter.map(renderLedgerRow)}</tfoot>
                 </table>
               </div>

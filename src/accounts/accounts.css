@@ -233,7 +233,8 @@
 .retina-accounts .invoice-detail { min-width: 0; background: var(--studio-surface); }
 .retina-accounts .invoice-detail-heading { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: #fff; border-bottom: 1px solid var(--studio-rule); }
 .retina-accounts .invoice-detail-heading h2 { margin: 0; }
-.retina-accounts .party-ledger-content { padding: 14px 16px; overflow: auto; }
+.retina-accounts .party-ledger-content { padding: 14px 16px; }
+.retina-accounts .party-ledger-table-wrap { overflow-x: auto; }
 .retina-accounts .party-ledger-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-bottom: 12px; }
 .retina-accounts .party-ledger-totals > div { background: #fff; border: 1px solid var(--studio-rule); padding: 8px 10px; }
 .retina-accounts .party-ledger-totals dt { font-size: 11px; color: var(--studio-muted); }
@@ -283,6 +284,8 @@
 
 .retina-accounts .party-ledger-table {
   min-width: 650px;
+  border: 0;
+  line-height: 1.25;
   border-collapse: collapse;
   background: #fff;
   color: #000;
@@ -293,6 +296,7 @@
   background: #fff;
   color: inherit;
   text-align: left;
+  vertical-align: top;
 }
 .retina-accounts .party-ledger-table th {
   border-block: 1px solid #000;
