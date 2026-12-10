@@ -92,7 +92,23 @@ export function applyAccountsMutation(rawData, change = {}, email = '') {
   const todayIst = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' });
   let out = {};
 
-  if (type === 'importTransactions' || type === 'saveTransaction' || type === 'editTransaction') {
+  if (type === 'editCategorizedTransaction') {
+    const record = data.records.find(row => row.id === change.id && row.kind === 'reconciliation' && row.postings?.length);
+    if (!record) throw Error('Categorized transaction not found.');
+    record.beneficiary = clean(change.beneficiary, 140);
+    record.projectId = clean(change.projectId, 80);
+    record.projectName = clean(change.projectName, 160);
+    record.description = clean(change.description, 400);
+    if (record.mode === 'manual' || record.mode === 'split') {
+      var head = clean(change.head, 120);
+      if (!head || head === record.bank || head === 'Cash' || head === 'Kotak') throw Error('Select a ledger head.');
+      record.postings.forEach(function(posting) {
+        if (posting.head === record.head && posting.head !== record.bank) posting.head = head;
+      });
+      record.head = head;
+    }
+    out = record;
+  } else if (type === 'importTransactions' || type === 'saveTransaction' || type === 'editTransaction') {
     const rowsInput = type === 'importTransactions' ? change.rows || [] : [change.row || change];
     if (!Array.isArray(rowsInput) || !rowsInput.length || rowsInput.length > 500) {
       throw Error('Submit between 1 and 500 transactions.');

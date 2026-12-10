@@ -69,10 +69,12 @@ export default function DebitCreditTransactions({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const fileRef = useRef(null);
+  const [categorizedEdit, setCategorizedEdit] = useState(null);
 
   const patch = (key, value) => setForm(f => ({ ...f, [key]: value }));
 
   function begin() {
+    setCategorizedEdit(null);
     setError('');
     setMessage('');
     setForm({
@@ -98,6 +100,7 @@ export default function DebitCreditTransactions({
   }
 
   function edit(row) {
+    setCategorizedEdit(null);
     setError('');
     setMessage('');
     setForm({
@@ -116,6 +119,21 @@ export default function DebitCreditTransactions({
   useEffect(() => {
     if (initialEdit) edit(initialEdit);
   }, [initialEdit]);
+
+  async function saveCategorizedTransaction(e) {
+    e.preventDefault();
+    setError('');
+    setMessage('');
+    try {
+      const { id, head, beneficiary, projectId, description } = categorizedEdit;
+      const projectName = projects.find(project => project.id === projectId)?.name || '';
+      await onSaveMutation({ type: 'editCategorizedTransaction', id, head, beneficiary, projectId, projectName, description });
+      setCategorizedEdit(null);
+      setMessage('Transaction updated.');
+    } catch (err) {
+      setError(err.message);
+    }
+  }
 
   async function handleUpload(e) {
     const files = [...(e.target.files || [])];
@@ -320,6 +338,41 @@ export default function DebitCreditTransactions({
             Close
           </button>
         </div>
+      )}
+
+      {categorizedEdit && (
+        <form className="design-transaction-form" onSubmit={saveCategorizedTransaction}>
+          <header><h2>Edit categorized transaction</h2></header>
+          <fieldset disabled={busy}>
+            <div className="transaction-fields">
+              <label>Bank transaction<input readOnly value={`${categorizedEdit.date} · ${categorizedEdit.bank} · ${formatMoney(categorizedEdit.amount)}`} /></label>
+              {['manual', 'split'].includes(categorizedEdit.mode) && (
+                <label>Ledger Head
+                  <select required value={categorizedEdit.head || ''} onChange={e => setCategorizedEdit({ ...categorizedEdit, head: e.target.value })}>
+                    <option value="">Select ledger head</option>
+                    {heads.filter(([head]) => !BANK_ACCOUNTS.includes(head)).map(([head]) => <option key={head}>{head}</option>)}
+                  </select>
+                </label>
+              )}
+              <label>Party / Individual
+                <input maxLength={140} value={categorizedEdit.beneficiary || ''} onChange={e => setCategorizedEdit({ ...categorizedEdit, beneficiary: e.target.value })} />
+              </label>
+              <label>Project (optional)
+                <select value={categorizedEdit.projectId || ''} onChange={e => setCategorizedEdit({ ...categorizedEdit, projectId: e.target.value })}>
+                  <option value="">General / Workshop</option>
+                  {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+                </select>
+              </label>
+              <label>Narration / Description
+                <textarea rows={2} maxLength={400} value={categorizedEdit.description || ''} onChange={e => setCategorizedEdit({ ...categorizedEdit, description: e.target.value })} />
+              </label>
+            </div>
+            <div className="accounts-actions">
+              <button type="submit">Save transaction</button>
+              <button type="button" onClick={() => setCategorizedEdit(null)}>Cancel</button>
+            </div>
+          </fieldset>
+        </form>
       )}
 
       {form && (
@@ -726,6 +779,11 @@ export default function DebitCreditTransactions({
                         )}
                       </td>
                       <td className="transaction-actions">
+                        {!readOnly && row.kind === 'reconciliation' && (
+                          <button type="button" disabled={busy} onClick={() => { setForm(null); setCategorizedEdit(row); }}>
+                            Edit
+                          </button>
+                        )}
                         {!readOnly && row.kind === 'transaction' && (
                           <>
                             <button type="button" onClick={() => edit(row)}>
