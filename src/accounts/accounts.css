@@ -324,3 +324,22 @@
 .retina-accounts .party-ledger-table tfoot tr:last-child td:nth-last-child(-n+2) {
   border-block-end: 1px solid #000;
 }
+
+@media print {
+  body:has(.party-ledger-table) .shell { display: block; }
+  body:has(.party-ledger-table) #screen { padding: 0; }
+  .retina-accounts:has(.party-ledger-table) > :not(.party-ledger-workspace),
+  .party-ledger-workspace > .invoice-list,
+  .party-ledger-workspace .accounts-form,
+  .party-ledger-workspace .accounts-actions,
+  .party-ledger-workspace .accounts-toolbar,
+  .party-ledger-workspace .party-ledger-totals { display: none !important; }
+  .retina-accounts .party-ledger-workspace,
+  .party-ledger-workspace .invoice-detail { display: block; min-height: 0; border: 0; overflow: visible; }
+  .retina-accounts .party-ledger-content { padding: 0; }
+  .retina-accounts .party-ledger-table-wrap { overflow: visible; }
+  .retina-accounts .party-ledger-table { width: 100%; min-width: 0; font-size: 10pt; }
+  .retina-accounts .party-ledger-table thead { display: table-header-group; }
+  .retina-accounts .party-ledger-table tfoot { display: table-row-group; break-inside: avoid; }
+  .retina-accounts .party-ledger-table tr { break-inside: avoid; }
+}

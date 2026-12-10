@@ -247,6 +247,16 @@ export function journalParty(record, recordsById) {
   ].join(' · ');
 }
 
+function partyNameMatchKey(name) {
+  return name.toLowerCase()
+    .replaceAll('&', ' and ')
+    .replaceAll('.', '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/ (?:pvt|private)(?: (?:ltd|limited))?$/, ' private limited')
+    .replace(/ ltd$/, ' limited');
+}
+
 export function partyLedger(records, invoices = [], bills = []) {
   const parties = new Map();
   const names = new Map();
@@ -273,6 +283,14 @@ export function partyLedger(records, invoices = [], bills = []) {
   for (const inv of invoices) registerParty(inv.client);
   for (const bill of bills) registerParty(bill.supplier);
   for (const d of (records || []).filter(r => r.kind === 'debtorEntry')) registerParty(d.partyName);
+
+  const normalizedNames = new Map();
+  for (const [name, key] of names) {
+    const normalized = partyNameMatchKey(name);
+    if (!normalized) continue;
+    if (!normalizedNames.has(normalized)) normalizedNames.set(normalized, key);
+    else if (normalizedNames.get(normalized) !== key) normalizedNames.set(normalized, null);
+  }
 
   const synthetic = [
     ...invoices.map(inv => ({
@@ -319,7 +337,7 @@ export function partyLedger(records, invoices = [], bills = []) {
       name = record.partyName || '';
       debit = (Number(record.bankAmount) || 0) + (Number(record.cashAmount) || 0) + (Number(record.freightAmount) || 0);
       credit = (Number(record.receivedBank) || 0) + (Number(record.receivedCash) || 0) + (Number(record.rateDiff) || 0);
-    } else if (['transaction', 'reconciliation'].includes(record.kind) && record.entryType !== 'Contra') {
+    } else if (['transaction', 'reconciliation'].includes(record.kind) && record.entryType !== 'Contra' && record.mode !== 'contra') {
       name = record.beneficiary || '';
       for (const posting of record.postings || []) {
         if (!BANK_ACCOUNTS.includes(posting.head)) continue;
@@ -329,8 +347,11 @@ export function partyLedger(records, invoices = [], bills = []) {
     }
     const cleanName = String(name || '').trim().replace(/\s+/g, ' ');
     if (!cleanName || (!debit && !credit)) continue;
-    const key = names.get(cleanName.toLowerCase());
-    if (!key) continue;
+    const normalized = partyNameMatchKey(cleanName);
+    const knownParty = names.get(cleanName.toLowerCase()) || normalizedNames.get(normalized);
+    // A named, categorized payment can precede the first bill or party profile.
+    const key = knownParty || registerParty(cleanName);
+    if (normalized && !normalizedNames.has(normalized)) normalizedNames.set(normalized, key);
     const party = parties.get(key);
     party.debit += debit;
     party.credit += credit;
