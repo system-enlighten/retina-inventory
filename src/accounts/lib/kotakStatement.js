@@ -3,26 +3,13 @@ import * as XLSX from 'xlsx';
 const norm = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const clean = v => String(v ?? '').trim();
 
-export const DEBIT_CREDIT_TEMPLATE_HEADERS = [
-  'Payment Date',
-  'Debit / Credit',
-  'Bank / Cash Account',
-  'Mode of Payment',
-  'Amount',
-  'Payment Head',
-  'Party / Individual',
-  'Project Name',
-  'Bill Number',
-  'UTR / Reference',
-  'Narration',
-  'Payment Type',
-  'From Account',
-  'To Account',
-  'Attachment'
+const KOTAK_HEADERS = [
+  'Sl. No.', 'Transaction Date', 'Value Date', 'Description', 'Chq /Ref No.',
+  'Amount', 'Dr / Cr', 'Balance', 'Dr / Cr'
 ];
 
 export const KOTAK_STATEMENT_CSV_TEMPLATE =
-  '"Sl. No.","Transaction Date","Value Date","Description","Chq /Ref No.","Amount","Dr / Cr","Balance","Dr / Cr"\n';
+  KOTAK_HEADERS.map(header => `"${header}"`).join(',') + '\n';
 
 export function parseCsvMatrix(text) {
   const rows = [];
@@ -410,26 +397,8 @@ export async function readDebitCreditImportFile(file, heads = []) {
 }
 
 export function downloadDebitCreditTemplate(format = 'csv') {
-  const sampleRow = [
-    '2026-11-08',
-    'Debit',
-    'Kotak',
-    'UPI',
-    '2390.00',
-    'LED & Driver Purchases',
-    'GSR Clean Energy',
-    'Stock',
-    'INV-104',
-    'UPI-630151516178',
-    '24V Driver purchase via Kotak UPI',
-    'Full payment',
-    '',
-    '',
-    ''
-  ];
-  const rows = [DEBIT_CREDIT_TEMPLATE_HEADERS, sampleRow];
   if (format === 'csv') {
-    const content = '\uFEFF' + rows.map(r => r.map(v => '"' + String(v).replaceAll('"', '""') + '"').join(',')).join('\r\n');
+    const content = KOTAK_STATEMENT_CSV_TEMPLATE;
     const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
@@ -439,9 +408,9 @@ export function downloadDebitCreditTemplate(format = 'csv') {
     return;
   }
   const book = XLSX.utils.book_new();
-  const sheet = XLSX.utils.aoa_to_sheet(rows);
-  sheet['!cols'] = DEBIT_CREDIT_TEMPLATE_HEADERS.map(h => ({ wch: Math.max(18, h.length + 3) }));
-  XLSX.utils.book_append_sheet(book, sheet, 'Debit Credit');
+  const sheet = XLSX.utils.aoa_to_sheet([KOTAK_HEADERS]);
+  sheet['!cols'] = KOTAK_HEADERS.map(h => ({ wch: Math.max(18, h.length + 3) }));
+  XLSX.utils.book_append_sheet(book, sheet, 'Account Statement');
   XLSX.writeFile(book, `Retina_Debit_Credit_Template.${format}`, { bookType: format === 'xls' ? 'biff8' : 'xlsx' });
 }
 

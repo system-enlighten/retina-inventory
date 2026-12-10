@@ -261,7 +261,7 @@ export default function DebitCreditTransactions({
               <Plus size={14} /> New transaction
             </button>
             <button type="button" disabled={busy} onClick={() => fileRef.current?.click()}>
-              <Upload size={14} /> Import Kotak CSV / Template
+              <Upload size={14} /> Import Kotak Statement
             </button>
             <button type="button" disabled={busy} onClick={reviewTransfers}>
               Review transfer entries
@@ -743,7 +743,7 @@ export default function DebitCreditTransactions({
                 {!visible.length && (
                   <tr>
                     <td colSpan={10} style={{ textAlign: 'center' }}>
-                      No Debit / Credit entries yet. Record one or import your Kotak CSV above.
+                      No Debit / Credit entries yet. Record one or import your Kotak statement above.
                     </td>
                   </tr>
                 )}

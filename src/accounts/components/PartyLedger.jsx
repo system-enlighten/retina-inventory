@@ -2,6 +2,18 @@ import React, { useMemo, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { formatMoney, partyLedger, RETINA_COMPANY_NAME, todayIst } from '../lib/accounting.js';
 
+const ledgerHeaders = ['Date', 'Particulars', 'Vch Type', 'Vch No.', 'Debit', 'Credit'];
+const ledgerAmount = new Intl.NumberFormat('en-IN', {
+  minimumFractionDigits: 2, maximumFractionDigits: 2
+});
+
+function ledgerDate(date) {
+  if (!date) return '';
+  const [year, month, day] = date.split('-');
+  const monthName = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(month) - 1];
+  return monthName ? `${Number(day)}-${monthName}-${year.slice(-2)}` : date;
+}
+
 export default function PartyLedger({ data, bridge, onSaveMutation, readOnly, busy }) {
   const [partyQuery, setPartyQuery] = useState('');
   const [partyKey, setPartyKey] = useState('');
@@ -24,6 +36,29 @@ export default function PartyLedger({ data, bridge, onSaveMutation, readOnly, bu
   const crTotal = entries.reduce((n, r) => n + r.credit, 0);
   const closing = opening + drTotal - crTotal;
 
+  const openingDebit = Math.max(opening, 0);
+  const openingCredit = Math.max(-opening, 0);
+  const debitSubtotal = openingDebit + drTotal;
+  const creditSubtotal = openingCredit + crTotal;
+  const balancedTotal = Math.max(debitSubtotal, creditSubtotal);
+  const closingDebit = Math.max(-closing, 0);
+  const closingCredit = Math.max(closing, 0);
+  const ledgerRows = [
+    [fromDate, opening < 0 ? 'By' : 'To', 'Opening Balance', '', '', openingDebit, openingCredit],
+    ...entries.map(({ record, debit, credit }) => [
+      record.date, debit ? 'To' : 'By',
+      [record.head, record.description, record.projectName].filter(Boolean).join(' · '),
+      record.documentType || record.kind,
+      record.number || record.billNo || record.reference || '',
+      debit, credit
+    ])
+  ];
+  const ledgerFooter = [
+    ['', '', '', '', '', debitSubtotal, creditSubtotal],
+    ['', closing > 0 ? 'By' : closing < 0 ? 'To' : '', 'Closing Balance', '', '', closingDebit, closingCredit],
+    ['', '', '', '', '', balancedTotal, balancedTotal]
+  ];
+
   const fy = Number(todayIst().slice(0, 4)) - (todayIst().slice(5, 7) < '04' ? 1 : 0);
   const years = [fy, fy - 1, fy - 2];
 
@@ -41,26 +76,31 @@ export default function PartyLedger({ data, bridge, onSaveMutation, readOnly, bu
 
   function exportPartyCsv() {
     if (!party) return;
-    const headers = ['Date', 'Particulars', 'Type', 'Voucher/Ref', 'Debit (INR)', 'Credit (INR)', 'Running Balance (INR)'];
-    const rows = [
-      [fromDate, 'Opening Balance', '', '', '', '', (opening / 100).toFixed(2)],
-      ...entries.map(({ record, debit, credit, balance }) => [
-        record.date,
-        `"${[record.head, record.description, record.projectName].filter(Boolean).join(' · ')}"`,
-        record.documentType || record.kind,
-        record.reference || record.number || record.billNo || '',
-        (debit / 100).toFixed(2),
-        (credit / 100).toFixed(2),
-        (balance / 100).toFixed(2)
-      ]),
-      ['', 'Closing Balance', '', '', (drTotal / 100).toFixed(2), (crTotal / 100).toFixed(2), (closing / 100).toFixed(2)]
-    ];
-    const url = URL.createObjectURL(new Blob([[headers.join(','), ...rows.map(r => r.join(','))].join('\n')], { type: 'text/csv;charset=utf-8' }));
+    const amount = value => value ? (value / 100).toFixed(2) : '';
+    const rows = [ledgerHeaders, ...[...ledgerRows, ...ledgerFooter].map(
+      ([date, side, particulars, type, number, debit, credit]) =>
+        [ledgerDate(date), [side, particulars].filter(Boolean).join(' '), type, number, amount(debit), amount(credit)]
+    )];
+    const csv = rows.map(row => row.map(value => `"${String(value ?? '').replaceAll('"', '""')}"`).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = `${party.name.replace(/[^a-z0-9]+/gi, '_')}_Ledger.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function renderLedgerRow([date, side, particulars, type, number, debit, credit], index) {
+    return (
+      <tr key={index}>
+        <td>{ledgerDate(date)}</td>
+        <td><span className="party-ledger-side">{side}</span>{particulars}</td>
+        <td>{type}</td>
+        <td>{number}</td>
+        <td>{debit ? ledgerAmount.format(debit / 100) : ''}</td>
+        <td>{credit ? ledgerAmount.format(credit / 100) : ''}</td>
+      </tr>
+    );
   }
 
   async function savePartyForm(e) {
@@ -215,33 +255,15 @@ export default function PartyLedger({ data, bridge, onSaveMutation, readOnly, bu
               </dl>
 
               <div className="accounts-scroll">
-                <table>
+                <table className="party-ledger-table">
+                  <colgroup>
+                    {[9, 28, 22, 10, 15, 16].map((width, i) => <col key={i} style={{ width: `${width}%` }} />)}
+                  </colgroup>
                   <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Particulars</th>
-                      <th>Type</th>
-                      <th>Ref / Bill No.</th>
-                      <th>Debit</th>
-                      <th>Credit</th>
-                      <th>Balance</th>
-                    </tr>
+                    <tr>{ledgerHeaders.map(header => <th scope="col" key={header}>{header}</th>)}</tr>
                   </thead>
-                  <tbody>
-                    {entries.map(({ record, debit, credit, balance }, i) => (
-                      <tr key={record.id || i}>
-                        <td>{record.date}</td>
-                        <td>{[record.head, record.description, record.projectName].filter(Boolean).join(' · ') || '—'}</td>
-                        <td>{record.documentType || record.kind}</td>
-                        <td>{record.reference || record.number || record.billNo || '—'}</td>
-                        <td>{debit ? formatMoney(debit) : '—'}</td>
-                        <td>{credit ? formatMoney(credit) : '—'}</td>
-                        <td>
-                          {formatMoney(Math.abs(balance))} {balance >= 0 ? 'Dr' : 'Cr'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
+                  <tbody>{ledgerRows.map(renderLedgerRow)}</tbody>
+                  <tfoot>{ledgerFooter.map(renderLedgerRow)}</tfoot>
                 </table>
               </div>
             </div>

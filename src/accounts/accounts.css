@@ -280,3 +280,43 @@
   .retina-accounts .project-billing-summary { grid-template-columns: 1fr; }
   .retina-accounts .transaction-fields { grid-template-columns: 1fr; }
 }
+
+.retina-accounts .party-ledger-table {
+  min-width: 650px;
+  border-collapse: collapse;
+  background: #fff;
+  color: #000;
+}
+.retina-accounts .party-ledger-table :is(th, td) {
+  padding: 2px 8px;
+  border: 0;
+  background: #fff;
+  color: inherit;
+  text-align: left;
+}
+.retina-accounts .party-ledger-table th {
+  border-block: 1px solid #000;
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.retina-accounts .party-ledger-table :is(th, td):is(:nth-child(1), :nth-child(4), :nth-child(5), :nth-child(6)) {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.retina-accounts .party-ledger-side { display: inline-block; width: 2em; }
+.retina-accounts .party-ledger-table tfoot tr:first-child td:nth-last-child(-n+2),
+.retina-accounts .party-ledger-table tfoot tr:last-child td:nth-last-child(-n+2) {
+  border-block-start: 1px solid #000;
+}
+.retina-accounts .party-ledger-table tfoot tr:last-child td:nth-last-child(-n+2) {
+  border-block-end: 3px double #000;
+}
+
+.retina-accounts .party-ledger-table tbody tr:first-child { font-weight: 700; }
+.retina-accounts .party-ledger-table tfoot tr:nth-child(2) td:nth-child(2),
+.retina-accounts .party-ledger-table tfoot tr:last-child { font-weight: 700; }
+.retina-accounts .party-ledger-table tfoot tr:last-child td:nth-last-child(-n+2) {
+  border-block-end: 1px solid #000;
+}
