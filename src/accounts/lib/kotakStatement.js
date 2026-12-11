@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import * as XLSX from 'xlsx/xlsx.mjs';
 
 const norm = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const clean = v => String(v ?? '').trim();
@@ -299,6 +299,15 @@ export async function readBankStatementFile(file, defaultBank = 'Kotak') {
   throw Error('No valid Kotak or Date/Debit/Credit statement sheet found.');
 }
 
+function normalizeTemplateDate(value, monthFirst) {
+  const slashDate = clean(value).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+\d{1,2}:\d{2}.*)?$/);
+  const date = monthFirst && slashDate
+    ? normalizeDateStr(`${slashDate[2]}/${slashDate[1]}/${slashDate[3]}`)
+    : normalizeDateStr(value);
+  const parsed = new Date(date);
+  return Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === date ? date : '';
+}
+
 export async function readDebitCreditImportFile(file, heads = []) {
   if (file.size > 5 * 1024 * 1024) throw Error('Use a file below 5 MB.');
   let matrix;
@@ -307,7 +316,18 @@ export async function readDebitCreditImportFile(file, heads = []) {
   } else if (/\.xlsx?$/i.test(file.name)) {
     const book = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false, sheetRows: 10001 });
     const first = book.Sheets[book.SheetNames[0]];
+    const range = first['!ref'] ? XLSX.utils.decode_range(first['!ref']) : { s: { r: 0, c: 0 } };
     matrix = XLSX.utils.sheet_to_json(first, { header: 1, defval: '', raw: false });
+    const dateColumns = matrix.find(row => row.some(value => /^(payment|transaction|value) date$|^date$/i.test(value))) || [];
+    for (const [column, header] of dateColumns.entries()) {
+      if (!/^(payment|transaction|value) date$|^date$/i.test(header)) continue;
+      for (const [index, row] of matrix.entries()) {
+        const cell = first[XLSX.utils.encode_cell({ r: range.s.r + index, c: range.s.c + column })];
+        if (cell?.t !== 'n') continue;
+        const date = XLSX.SSF.parse_date_code(cell.v, { date1904: Boolean(book.Workbook?.WBProps?.date1904) });
+        if (date) row[column] = normalizeDateStr(`${date.y}-${date.m}-${date.d}`);
+      }
+    }
   } else {
     throw Error('Choose CSV, XLS or XLSX.');
   }
@@ -349,6 +369,9 @@ export async function readDebitCreditImportFile(file, heads = []) {
     throw Error('No valid transaction header row found. Download the Debit/Credit template or upload a raw Kotak CSV.');
   }
   const headers = matrix[headerIndex].map(norm);
+  // Sheets exports the Enlighten template using month/day/year. Legacy Retina
+  // templates and raw Kotak statements retain their own date conventions.
+  const monthFirst = headers.includes('timestamp') && headers.includes('emailaddress');
   const headLookup = new Map((heads || []).map(([h]) => [h.trim().toLowerCase(), h]));
   const rows = [];
   for (let i = headerIndex + 1; i < matrix.length; i++) {
@@ -365,7 +388,7 @@ export async function readDebitCreditImportFile(file, heads = []) {
     if (!type) continue;
     const isContra = /^contra$/i.test(type);
     const direction = /^(credit|inflow)$/i.test(type) ? 'Inflow' : 'Outflow';
-    const date = normalizeDateStr(get(['Payment Date', 'Date']));
+    const date = normalizeTemplateDate(get(['Payment Date', 'Date']), monthFirst);
     const amount = parseMoneyStr(get(['Amount']));
     const rawHead = get(['Payment Head', 'Ledger Head', 'Payment Subhead']);
     const head = headLookup.get(rawHead.toLowerCase()) || rawHead;
