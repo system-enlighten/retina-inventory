@@ -372,7 +372,12 @@ export async function readDebitCreditImportFile(file, heads = []) {
   // Sheets exports the Enlighten template using month/day/year. Legacy Retina
   // templates and raw Kotak statements retain their own date conventions.
   const monthFirst = headers.includes('timestamp') && headers.includes('emailaddress');
-  const headLookup = new Map((heads || []).map(([h]) => [h.trim().toLowerCase(), h]));
+  const headLookup = new Map();
+  for (const [head] of heads) {
+    const key = norm(head);
+    if (headLookup.has(key) && headLookup.get(key) !== head) headLookup.set(key, null);
+    else headLookup.set(key, head);
+  }
   const rows = [];
   for (let i = headerIndex + 1; i < matrix.length; i++) {
     const cells = matrix[i];
@@ -391,7 +396,8 @@ export async function readDebitCreditImportFile(file, heads = []) {
     const date = normalizeTemplateDate(get(['Payment Date', 'Date']), monthFirst);
     const amount = parseMoneyStr(get(['Amount']));
     const rawHead = get(['Payment Head', 'Ledger Head', 'Payment Subhead']);
-    const head = headLookup.get(rawHead.toLowerCase()) || rawHead;
+    const exactHead = heads.find(([name]) => name === rawHead)?.[0];
+    const head = exactHead || headLookup.get(norm(rawHead)) || rawHead;
     const mode = get(['Mode of Payment', 'Payment Mode']) || 'UPI';
     const bank = /^cash$/i.test(mode) ? 'Cash' : get(['Bank / Cash Account', 'Account', 'Bank']) || 'Kotak';
     rows.push({

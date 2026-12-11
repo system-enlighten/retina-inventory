@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Search, Upload } from 'lucide-react';
+import retinaChart from '../retina-chart.csv?raw';
 import { readChartOfAccountsFile } from '../lib/kotakStatement.js';
 
 export default function ChartOfAccounts({ data, onSaveMutation, readOnly, busy }) {
@@ -30,17 +31,20 @@ export default function ChartOfAccounts({ data, onSaveMutation, readOnly, busy }
     }
   }
 
-  async function importCoaFile(e) {
+  function importCoaFile(e) {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (file) importChart(file);
+  }
+
+  async function importChart(file) {
     setError('');
     setNotice('');
     try {
       const parsed = await readChartOfAccountsFile(file);
       if (!parsed.length) throw Error('No valid account heads found in file.');
       await onSaveMutation({ type: 'importHeads', heads: parsed });
-      setNotice(`Imported Chart of Accounts (${parsed.length} rows scanned).`);
+      setNotice(`Chart of Accounts imported (${parsed.length} rows reviewed).`);
     } catch (err) {
       setError(err.message);
     }
@@ -71,6 +75,9 @@ export default function ChartOfAccounts({ data, onSaveMutation, readOnly, busy }
             </button>
             <button type="button" disabled={busy} onClick={() => fileRef.current?.click()}>
               <Upload size={14} /> Import CoA CSV/XLSX
+            </button>
+            <button type="button" disabled={busy} onClick={() => importChart(new File([retinaChart], 'Retina_Chart_of_Accounts.csv'))}>
+              Add Missing Heads from Retina Chart
             </button>
             <input ref={fileRef} hidden type="file" accept=".csv,.xls,.xlsx" onChange={importCoaFile} />
           </>

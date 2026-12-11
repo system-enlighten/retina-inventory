@@ -108,7 +108,7 @@ export default function AccountsRoot({ page, productionDb, onNavigatePage }) {
       };
       const save = currentRevision => request('accountsSave', { revision: currentRevision, change });
       let { response, json } = await save(revision);
-      if (response.status === 409 && change.type === 'saveHead' && !change.remove) {
+      if (response.status === 409 && (change.type === 'importHeads' || (change.type === 'saveHead' && !change.remove))) {
         const latest = await request('accountsLoad');
         if (!latest.response.ok) throw Error(latest.json.error || 'Unable to refresh Accounts.');
         const currentData = latest.json.data;

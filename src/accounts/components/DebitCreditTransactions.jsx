@@ -150,7 +150,10 @@ export default function DebitCreditTransactions({
         allRows.push(...res.rows);
       }
       if (!allRows.length) throw Error('No transactions found in the selected file.');
-      setPreview({ rows: allRows.slice(0, 500), isKotak });
+      if (allRows.length > 500) {
+        throw Error(`This upload contains ${allRows.length} rows. Import up to 500 at a time so every row can be reviewed.`);
+      }
+      setPreview({ rows: allRows, isKotak });
     } catch (err) {
       setError(err.message);
     }
@@ -184,6 +187,9 @@ export default function DebitCreditTransactions({
       if (!r.fromAccount || !r.toAccount || r.fromAccount === r.toAccount) return 'Choose different From and To accounts.';
     } else {
       if (!r.head) return 'Select a Payment Head.';
+    }
+    if (r.entryType !== 'Contra' && !heads.some(([head]) => head === r.head && !BANK_ACCOUNTS.includes(head))) {
+      return `“${r.head}” is missing from Chart of Accounts. Choose a listed Payment Head before saving.`;
     }
     if (!r.date || !/^\d{4}-\d{2}-\d{2}$/.test(r.date)) return 'Enter a valid date.';
     if (!(Number(r.amount) > 0)) return 'Enter a positive amount.';
@@ -279,7 +285,7 @@ export default function DebitCreditTransactions({
               <Plus size={14} /> New transaction
             </button>
             <button type="button" disabled={busy} onClick={() => fileRef.current?.click()}>
-              <Upload size={14} /> Import Kotak Statement
+              <Upload size={14} /> Import Statement / Template
             </button>
             <button type="button" disabled={busy} onClick={reviewTransfers}>
               Review transfer entries
@@ -597,6 +603,9 @@ export default function DebitCreditTransactions({
                         }
                       >
                         <option value="">Select head...</option>
+                        {r.head && !heads.some(([head]) => head === r.head && !BANK_ACCOUNTS.includes(head)) && (
+                          <option value={r.head} disabled>{r.head} (unmapped)</option>
+                        )}
                         {heads
                           .filter(([h]) => !BANK_ACCOUNTS.includes(h))
                           .map(([h]) => (
