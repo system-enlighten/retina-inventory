@@ -396,9 +396,11 @@ export async function readDebitCreditImportFile(file, heads = []) {
   return { sourceType: 'template', rows };
 }
 
+const TRANSACTION_TEMPLATE_HEADERS = ['Timestamp','Debit / Credit','Project Name','Payment Date','Mode of Payment','Amount','Attachment','Payment Head','Narration','Email Address','Party / Individual','Bill Number','Payment Type','From Account','To Account'];
+
 export function downloadDebitCreditTemplate(format = 'csv') {
   if (format === 'csv') {
-    const content = KOTAK_STATEMENT_CSV_TEMPLATE;
+    const content = '\uFEFF' + TRANSACTION_TEMPLATE_HEADERS.map(header => `"${header}"`).join(',');
     const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;

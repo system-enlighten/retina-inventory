@@ -97,14 +97,35 @@ export default function AccountsRoot({ page, productionDb, onNavigatePage }) {
     setBusy(true);
     setError('');
     try {
-      const res = await fetch('/api/inventory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ action: 'accountsSave', revision, change })
-      });
-      const json = await res.json();
-      if (!res.ok) throw Error(json.error || 'Failed to save Accounts update.');
+      const request = async (action, payload = {}) => {
+        const response = await fetch('/api/inventory', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ action, ...payload })
+        });
+        return { response, json: await response.json() };
+      };
+      const save = currentRevision => request('accountsSave', { revision: currentRevision, change });
+      let { response, json } = await save(revision);
+      if (response.status === 409 && change.type === 'saveHead' && !change.remove) {
+        const latest = await request('accountsLoad');
+        if (!latest.response.ok) throw Error(latest.json.error || 'Unable to refresh Accounts.');
+        const currentData = latest.json.data;
+        const currentRevision = latest.json.revision;
+        if (!currentData || !Number.isSafeInteger(currentRevision)) throw Error('Unable to refresh the Accounts revision.');
+        setData(currentData);
+        setRevision(currentRevision);
+        if (change.previous) {
+          const original = data?.heads?.find(([name]) => name === change.previous);
+          const current = currentData.heads?.find(([name]) => name === change.previous);
+          if (!original || !current || JSON.stringify(original) !== JSON.stringify(current)) {
+            throw Object.assign(Error('This account head changed elsewhere. Reopen the updated head to edit it.'), { code: 'HEAD_CHANGED' });
+          }
+        }
+        ({ response, json } = await save(currentRevision));
+      }
+      if (!response.ok) throw Error(json.error || 'Failed to save Accounts update.');
       if (json.data) setData(json.data);
       if (Number.isSafeInteger(json.revision)) setRevision(json.revision);
       return json;

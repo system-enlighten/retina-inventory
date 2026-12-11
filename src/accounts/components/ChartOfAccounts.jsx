@@ -25,6 +25,7 @@ export default function ChartOfAccounts({ data, onSaveMutation, readOnly, busy }
       setHeadDraft(null);
       setNotice(remove ? 'Account head deleted.' : 'Account head saved.');
     } catch (err) {
+      if (err.code === 'HEAD_CHANGED') setHeadDraft(null);
       setError(err.message);
     }
   }
