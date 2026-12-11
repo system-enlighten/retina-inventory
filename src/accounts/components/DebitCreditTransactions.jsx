@@ -184,7 +184,7 @@ export default function DebitCreditTransactions({
 
   function validateFormRow(r) {
     if (r.entryType === 'Contra') {
-      if (!r.fromAccount || !r.toAccount || r.fromAccount === r.toAccount) return 'Choose different From and To accounts.';
+      if (!BANK_ACCOUNTS.includes(r.fromAccount) || !BANK_ACCOUNTS.includes(r.toAccount) || r.fromAccount === r.toAccount) return 'Choose different From and To accounts.';
     } else {
       if (!r.head) return 'Select a Payment Head.';
     }
@@ -534,8 +534,7 @@ export default function DebitCreditTransactions({
                   />
                 </th>
                 <th>Date</th>
-                <th>Type</th>
-                <th>Dir</th>
+                <th>Debit / Credit</th>
                 <th>Account</th>
                 <th>Amount</th>
                 <th>Payment Head</th>
@@ -574,20 +573,42 @@ export default function DebitCreditTransactions({
                   </td>
                   <td>
                     <select
-                      value={r.entryType}
-                      onChange={e =>
+                      aria-label={`Debit, Credit or Contra for row ${i + 1}`}
+                      value={r.entryType === 'Contra' ? 'Contra' : r.direction}
+                      onChange={e => {
+                        const choice = e.target.value;
                         setPreview(p => ({
                           ...p,
-                          rows: p.rows.map((x, idx) => (idx === i ? { ...x, entryType: e.target.value } : x))
-                        }))
-                      }
+                          rows: p.rows.map((row, index) => index !== i ? row : choice === 'Contra'
+                            ? { ...row, entryType: 'Contra', fromAccount: '', toAccount: '' }
+                            : { ...row, entryType: 'Payment', direction: choice })
+                        }));
+                      }}
                     >
-                      <option value="Payment">Payment</option>
                       <option value="Contra">Contra</option>
+                      <option value="Outflow">Debit</option>
+                      <option value="Inflow">Credit</option>
                     </select>
                   </td>
-                  <td>{r.direction === 'Inflow' ? 'Credit' : 'Debit'}</td>
-                  <td>{r.entryType === 'Contra' ? `${r.fromAccount} → ${r.toAccount || 'Cash'}` : r.bank}</td>
+                  <td>
+                    {r.entryType === 'Contra' ? (
+                      ['fromAccount', 'toAccount'].map(key => (
+                        <label key={key}>
+                          {key === 'fromAccount' ? 'From' : 'To'}
+                          <select value={r[key] || ''} onChange={e => {
+                            const account = e.target.value;
+                            setPreview(p => ({
+                              ...p,
+                              rows: p.rows.map((row, index) => index === i ? { ...row, [key]: account } : row)
+                            }));
+                          }}>
+                            <option value="">Choose</option>
+                            {BANK_ACCOUNTS.map(account => <option key={account}>{account}</option>)}
+                          </select>
+                        </label>
+                      ))
+                    ) : r.bank}
+                  </td>
                   <td>{r.amount}</td>
                   <td>
                     {r.entryType === 'Contra' ? (
@@ -640,7 +661,7 @@ export default function DebitCreditTransactions({
               Auto-match with Kotak statement lines
             </label>
             <button type="button" disabled={busy || !selectedPreview.length || invalidPreviewCount > 0} onClick={() => postRows(selectedPreview)}>
-              {invalidPreviewCount > 0 ? `Assign Head on ${invalidPreviewCount} row(s)` : `Post ${selectedPreview.length} selected`}
+              {invalidPreviewCount > 0 ? `Resolve ${invalidPreviewCount} row(s)` : `Post ${selectedPreview.length} selected`}
             </button>
             <button type="button" onClick={() => setPreview(null)}>
               Cancel

@@ -129,6 +129,10 @@ export function applyAccountsMutation(rawData, change = {}, email = '') {
       const date = clean(raw.date, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw Error('Invalid transaction date: ' + date);
       const entryType = raw.entryType === 'Contra' ? 'Contra' : 'Payment';
+      if (entryType === 'Contra' && (['Kotak', 'Cash'].indexOf(raw.fromAccount) < 0 ||
+          ['Kotak', 'Cash'].indexOf(raw.toAccount) < 0 || raw.fromAccount === raw.toAccount)) {
+        throw Error('Choose different From and To accounts (Kotak and Cash).');
+      }
       const bank = entryType === 'Contra' ? clean(raw.fromAccount, 40) || 'Kotak' : clean(raw.bank, 40) || 'Kotak';
       const direction = entryType === 'Contra' ? 'Outflow' : raw.direction === 'Inflow' ? 'Inflow' : 'Outflow';
       const rec = {
@@ -147,7 +151,7 @@ export function applyAccountsMutation(rawData, change = {}, email = '') {
         head: entryType === 'Contra' ? 'Contra' : clean(raw.head, 120),
         projectId: clean(raw.projectId, 80),
         projectName: clean(raw.projectName, 140),
-        beneficiary: clean(raw.beneficiary, 140),
+        beneficiary: entryType === 'Contra' ? '' : clean(raw.beneficiary, 140),
         billNumber: clean(raw.billNumber, 80),
         reference: clean(raw.reference, 120),
         description: clean(raw.description, 500),
