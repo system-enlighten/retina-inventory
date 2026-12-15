@@ -58,15 +58,25 @@ export async function roster(db) {
   return rows.map(employee=>({...employee,name:employee.name || employee.email}));
 }
 
-export async function loadDomain(db,domain) {
-  const {state,revision}=await readRegister(db,domain);
-  if (domain==='production') return {ok:true,revision,state:await hydrateStock(db,state)};
+export async function loadDomain(db,domain,{collections=null,publishedOnly=false,includeStock=true}={}) {
+  const {state,revision}=await readRegister(db,domain,{collections,publishedOnly});
+  if (domain==='production') return {ok:true,revision,state:includeStock?await hydrateStock(db,state):state};
   if (domain==='accounts') {
     const data=normalizeAccountsData(state);
     const payments=await displayPayments(db);
     return {ok:true,revision,data:{...data,records:[...data.records,...payments]}};
   }
   return {ok:true,revision,data:state};
+}
+
+export async function loadProductionView(db,{manufacturing,purchasing,billing,canReadPurchaseHistory}) {
+  if (manufacturing) return loadDomain(db,'production');
+  const collections=new Set(['productIntakes']);
+  if (purchasing) for (const key of ['purchaseOrders','pendingPurchaseReceipts','ingredients','batches','activity',
+    'productionPurchaseRequests','stockOrders','previousPurchases']) collections.add(key);
+  if (billing) for (const key of ['tables','menu','sales','warehouseFgInbox','readyDispatches','pickups','estimates','invoices']) collections.add(key);
+  if (canReadPurchaseHistory) for (const key of ['ingredients','batches','generalPurchaseRequests','previousPurchases']) collections.add(key);
+  return loadDomain(db,'production',{collections:[...collections],publishedOnly:true,includeStock:purchasing});
 }
 
 function validateSnapshot(previous,next,access) {
@@ -138,7 +148,7 @@ async function mutateProductionTransaction(tx,input,access={}) {
     }
     await enqueuePickups(tx,before,state);
   }
-  const revision=unchanged?original.revision:await writeRegister(tx,'production',state,original.revision);
+  const revision=unchanged?original.revision:await writeRegister(tx,'production',state,original.revision,{previousState:original.state});
   return {ok:true,revision,...(result===undefined?{}:{estimate:result})};
 }
 
@@ -165,7 +175,7 @@ export async function saveDomain(db,domain,input,key) {
               method:change.bank==='Cash'?'Cash':'Bank',receivedOn:change.date}});
           const payments=await displayPayments(tx);
           const receipt=payments.find(r=>r.invoiceId===estimate.id && r.reference===String(change.reference || '').trim());
-          const revision=await writeRegister(tx,domain,data,current.revision);
+          const revision=await writeRegister(tx,domain,data,current.revision,{previousState:current.state});
           return {ok:true,revision,data:{...data,records:[...data.records,...payments]},result:receipt || null};
         }
         ({data,result}=domainCall(()=>mutateAccounts(data,input)));
@@ -174,7 +184,7 @@ export async function saveDomain(db,domain,input,key) {
       else if (domain==='service') result=domainCall(()=>mutateService(data,input));
       else throw new HttpError(400,'Unsupported register.');
       if (domain==='crm' || domain==='service') await projectDocument(tx,domain,current.state,data,current.revision+1);
-      const revision=await writeRegister(tx,domain,data,current.revision);
+      const revision=await writeRegister(tx,domain,data,current.revision,{previousState:current.state});
       if (domain==='accounts') return {ok:true,revision,data:{...data,records:[...data.records,...await displayPayments(tx)]},result};
       return {ok:true,revision,data,id:result};
     };
@@ -188,13 +198,14 @@ export async function saveVault(db,vault,revision) {
     const current=await readRegister(tx,'rd',{lock:true});
     checkRevision(current.revision,revision);
     await projectDocument(tx,'rd',current.state,vault,revision+1);
-    return {ok:true,revision:await writeRegister(tx,'rd',vault,revision)};
+    return {ok:true,revision:await writeRegister(tx,'rd',vault,revision,{previousState:current.state})};
   });
 }
 
 export async function saveIntake(db,{vault,vaultRevision,intake,publishedMenuItems}) {
   return transaction(db,async tx=>{
-    checkRevision((await readRegister(tx,'rd',{lock:true})).revision,vaultRevision);
+    const currentVault=await readRegister(tx,'rd',{lock:true});
+    checkRevision(currentVault.revision,vaultRevision);
     const production=await readRegister(tx,'production',{lock:true});
     const state=structuredClone(production.state);
     const list=state.productIntakes ||= [];
@@ -212,9 +223,9 @@ export async function saveIntake(db,{vault,vaultRevision,intake,publishedMenuIte
     if (project) {
       project.linkedIntakeIds=[...new Set([...(project.linkedIntakeIds || []),intake.id])];
       project.updatedAt=new Date().toISOString();
-      await writeRegister(tx,'rd',vault,vaultRevision);
+      await writeRegister(tx,'rd',vault,vaultRevision,{previousState:currentVault.state});
     }
-    await writeRegister(tx,'production',state,production.revision);
+    await writeRegister(tx,'production',state,production.revision,{previousState:production.state});
     return {ok:true,productIntakes:list};
   });
 }

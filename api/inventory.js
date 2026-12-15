@@ -4,7 +4,7 @@ import housingSupplierAliases from "../server/housing-supplier-aliases.js";
 import housingDatabase from "../server/housing-database.js";
 import housingData from "../server/housing-config-data.js";
 import { HttpError, runtimeDatabase, transaction } from '../server/retina/database.js';
-import { bindGoogleSubject, employeeFor, historicalPurchases, loadDomain, productionActions, productionCommand,
+import { bindGoogleSubject, employeeFor, historicalPurchases, loadDomain,loadProductionView,productionActions,productionCommand,
   roster, saveDomain, saveIntake, saveVault } from '../server/retina/register-service.js';
 import { catalogRead, legacyMovement, saveProduct } from '../server/retina/inventory-store.js';
 import { uploadDrive } from '../server/retina/drive.js';
@@ -447,7 +447,7 @@ async function handler(req,res,{
 
         let regState = null;
         try {
-          const prodRes = await loadDomain(db,'production');
+          const prodRes = await loadDomain(db,'production',{collections:['productIntakes','ingredients','batches']});
           if (prodRes.ok && prodRes.state) regState = prodRes.state;
         } catch {}
 
@@ -825,9 +825,9 @@ async function handler(req,res,{
           return res.status(413).json({error:'Production register exceeds the cloud storage limit.'});
         Object.assign(payload,{state,revision});
       }
-      const result=action==='productionLoad' ? await loadDomain(db,'production') :
-        await productionCommand(db,payload,{canWrite,canWarehouse,canAssemble},key);
       const canReadPurchaseHistory = canRequest || purchasing;
+      const result=action==='productionLoad' ? await loadProductionView(db,{manufacturing,purchasing,billing,canReadPurchaseHistory}) :
+        await productionCommand(db,payload,{canWrite,canWarehouse,canAssemble},key);
       let purchaseHistory = [];
       let purchaseHistoryNote = "";
       if (action === "productionLoad" && result.state && canReadPurchaseHistory) {

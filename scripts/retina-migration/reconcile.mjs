@@ -185,7 +185,7 @@ async function accountsAmounts(db,ctx,controls) {
   return {invoiceRows,ledgerRows,unbalanced,duplicatedStatements,unmatchedStatements,controlRows,hasControls:Boolean(controls)};
 }
 
-export async function reconcile(db,ctx,controls = null) {
+export async function reconcile(db,ctx,controls = null,{additional}={}) {
   await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   try {
     const {rows:[run]} = await db.query(`SELECT applied_at FROM ${schema}.import_runs WHERE snapshot_sha=$1`,[ctx.snapshotSha]);
@@ -195,8 +195,10 @@ export async function reconcile(db,ctx,controls = null) {
     const typed = await typedCheck(db,ctx);
     const inventory = await inventoryAmounts(db,ctx);
     const accounts = await accountsAmounts(db,ctx,controls);
+    const extensions = additional ? await additional(db,ctx) : undefined;
     await db.query('COMMIT');
-    return {snapshot_sha:ctx.snapshotSha,applied:Boolean(run?.applied_at),issues:[...merged.values()],source,typed,inventory,accounts};
+    return {snapshot_sha:ctx.snapshotSha,applied:Boolean(run?.applied_at),issues:[...merged.values()],source,typed,inventory,accounts,
+      ...(extensions ? {extensions} : {})};
   } catch (error) {
     await db.query('ROLLBACK');
     throw error;

@@ -39,13 +39,20 @@ function getPool() {
 
 export async function runtimeDatabase() {
   const database = getPool();
-  const result = await database.query(`SELECT marker.project_ref,marker.purpose
-    FROM ${schema}.migration_environment marker CROSS JOIN ${schema}.api_bootstrap boot
-    WHERE marker.singleton AND boot.singleton`);
-  if (result.rows[0]?.project_ref!==process.env.RETINA_STAGING_PROJECT_REF || result.rows[0]?.purpose!=='retina-inventory-staging') {
+  if (!(await checkStagingDatabase(database)).baselineReady) {
     throw new HttpError(503,'Retina staging baseline is unavailable.');
   }
   return database;
+}
+
+export async function checkStagingDatabase(database=getPool()) {
+  const {rows:[marker]}=await database.query(`SELECT marker.project_ref,marker.purpose,
+    EXISTS (SELECT 1 FROM ${schema}.api_bootstrap WHERE singleton) AS baseline_ready
+    FROM ${schema}.migration_environment marker WHERE marker.singleton`);
+  if (marker?.project_ref!==process.env.RETINA_STAGING_PROJECT_REF || marker?.purpose!=='retina-inventory-staging') {
+    throw new HttpError(503,'Retina staging database marker is unavailable.');
+  }
+  return {databaseConnected:true,baselineReady:Boolean(marker.baseline_ready)};
 }
 
 export async function transaction(db,run) {
@@ -84,26 +91,29 @@ function split(state) {
   return {properties,collections,records};
 }
 
-export async function readRegister(db,domain,{lock=false}={}) {
+export async function readRegister(db,domain,{lock=false,collections=null,publishedOnly=false}={}) {
   if (lock) {
     await db.query(`SELECT domain FROM ${schema}.api_registers WHERE domain=$1 FOR UPDATE`,[domain]);
   }
   const result=await db.query(`SELECT r.revision,r.properties,r.collections,
      COALESCE(jsonb_agg(jsonb_build_array(n.collection,n.payload) ORDER BY n.collection,n.ordinal,n.record_key)
        FILTER (WHERE n.record_key IS NOT NULL),'[]'::jsonb) AS records
-     FROM ${schema}.api_registers r LEFT JOIN ${schema}.api_register_records n USING(domain)
-     WHERE r.domain=$1 GROUP BY r.domain`,[domain]);
+     FROM ${schema}.api_registers r LEFT JOIN ${schema}.api_register_records n
+       ON n.domain=r.domain AND ($2::text[] IS NULL OR n.collection=ANY($2))
+       AND (NOT $3::boolean OR n.collection<>'productIntakes' OR n.payload->>'stage'='Published')
+     WHERE r.domain=$1 GROUP BY r.domain`,[domain,collections,publishedOnly]);
   const row=result.rows[0];
   if (!row) throw new HttpError(503,'Retina register is not initialized.');
-  const state={...row.properties};
-  for (const collection of row.collections) Object.defineProperty(state,collection,{
+  const state=collections ? {name:row.properties.name,currency:row.properties.currency} : {...row.properties};
+  const allowed=collections && new Set(collections);
+  for (const collection of row.collections.filter(key=>!allowed || allowed.has(key))) Object.defineProperty(state,collection,{
     value:[],enumerable:true,writable:true,configurable:true,
   });
   for (const [collection,record] of row.records) state[collection].push(record);
   return {revision:Number(row.revision),state};
 }
 
-export async function writeRegister(tx,domain,state,expected,{initialRevision}={}) {
+export async function writeRegister(tx,domain,state,expected,{initialRevision,previousState}={}) {
   const {properties,collections,records}=split(state);
   const generation=initialRevision ?? expected+1;
   const changed = initialRevision!==undefined
@@ -112,6 +122,28 @@ export async function writeRegister(tx,domain,state,expected,{initialRevision}={
     : await tx.query(`UPDATE ${schema}.api_registers SET revision=$2,properties=$3::jsonb,collections=$4
        WHERE domain=$1 AND revision=$5 RETURNING domain`,[domain,generation,JSON.stringify(properties),collections,expected]);
   if (changed.rowCount!==1) throw new HttpError(409,'A newer revision is saved. Reload and retry.');
+  if (previousState!==undefined) {
+    const identity=row=>JSON.stringify([row.collection,row.record_key]);
+    const old=new Map(split(previousState).records.map(row=>[identity(row),row]));
+    const changedRecords=records.filter(row=>{
+      const id=identity(row);
+      const prior=old.get(id);
+      old.delete(id);
+      return !prior || prior.ordinal!==row.ordinal || !same(prior.payload,row.payload);
+    });
+    const removed=[...old.values()].map(({collection,record_key})=>({collection,record_key}));
+    if (removed.length) await tx.query(`DELETE FROM ${schema}.api_register_records r
+      USING jsonb_to_recordset($2::jsonb) AS previous(collection text,record_key text)
+      WHERE r.domain=$1 AND (r.collection,r.record_key)=(previous.collection,previous.record_key)`,
+      [domain,JSON.stringify(removed)]);
+    if (changedRecords.length) await tx.query(`INSERT INTO ${schema}.api_register_records AS current
+      (domain,collection,record_key,ordinal,payload)
+      SELECT $1,collection,record_key,ordinal,payload
+      FROM jsonb_to_recordset($2::jsonb) AS changed(collection text,record_key text,ordinal int,payload jsonb)
+      ON CONFLICT(domain,collection,record_key) DO UPDATE SET ordinal=excluded.ordinal,payload=excluded.payload`,
+      [domain,JSON.stringify(changedRecords)]);
+    return generation;
+  }
   const input=JSON.stringify(records);
   await tx.query(`WITH incoming AS (
     SELECT * FROM jsonb_to_recordset($2::jsonb) v(collection text,record_key text,ordinal int,payload jsonb)

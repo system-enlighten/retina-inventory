@@ -141,6 +141,9 @@ export function prepare(snapshot, policy, drive) {
     },
   };
   const registrations = {};
+  if (snapshot.verification?.allMatched===false) {
+    ctx.issue('data','blocked','snapshot-read-mismatch','export','The Sheets verification passes disagreed. Obtain a consistent source snapshot.');
+  }
   for (const book of workbooks) {
     for (const sheet of book.sheets) {
       const title = sheet.properties.title;

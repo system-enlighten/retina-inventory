@@ -4,12 +4,14 @@ import { PGlite } from '@electric-sql/pglite';
 import { buildPlan } from './plan.mjs';
 import { importPlan } from './import-postgres.mjs';
 import { reconcile, reportText } from './reconcile.mjs';
+import { bootstrapRuntime } from './bootstrap-runtime.mjs';
+import { phase4Details,summarizePhase4 } from './phase4-reconcile.mjs';
 
 const cell = v => ({ effectiveValue:typeof v==='number'?{numberValue:v}:{stringValue:v},formattedValue:String(v) });
 const tab = (title,rows,head=1) => ({properties:{title},rows:rows.map((row,index)=>({number:head+index,cells:row.map(cell)}))});
 const reg = (title,schema,data,rev=1) => tab(title,[[...(schema?[schema,rev,'2026-12-15T00:00:00Z']:[rev]),'j:'+Buffer.from(JSON.stringify(data)).toString('base64')]]);
 const p = {
-  currency:'INR',ingredients:[{id:'D.1',name:'Housing',unit:'Nos'}],
+  name:'Synthetic Retina',currency:'INR',ingredients:[{id:'D.1',name:'Housing',unit:'Nos'}],sales:[],kots:[],
   batches:[{id:'B1',ingredient:'D.1',left:7,receivedQty:9,condition:'New',room:'A',received:'2026-01-01',expiry:'2027-01-01'}],
   activity:[{id:'move-1',sku:'D.1',name:'Housing',qty:9,date:'2026-01-01',reason:'receipt',location:'A'}],
   tables:[{id:'proj-1',name:'Acme',kind:'Residential'},{id:'bench-1',name:'Bench 1',kind:'Industrial workbench'}],
@@ -54,7 +56,9 @@ const snapshot = {format:'retina-sheets-v1',workbooks:[
     reg('Retina R&D Vault','RETINA_RND_V1',{members:[{id:'RM1',memberId:'MEMBER-1',role:'lead',active:true,teamIds:['RT1']}],
       teams:[{id:'RT1',name:'Lab',memberIds:['RM1']}],projects:[{id:'RP1',name:'Concept',teamIds:['RT1'],memberIds:['RM1']}]})
   ]},
-  {id:'fixture-supplier',roles:['supplier'],sheets:[tab('Supplier Master',[['Supplier Name'],['Fixture Supplier']],3)]},
+  {id:'fixture-supplier',roles:['supplier'],sheets:[tab('Supplier Master',[
+    ['Supplier Name','Code','Contact','Phone','Email','Address','City','Notes'],['Fixture Supplier'],
+  ],3)]},
 ]};
 const policy = {format:'retina-import-policy-v1',openingAsOf:'2026-12-15',stockBySku:{'D.1':{model:'register',reason:'Synthetic inventory fixture deliberately selects register'}}};
 const drive = {format:'retina-drive-evidence-v1',files:[{id:'fixtureFile',name:'Reference.pdf',mimeType:'application/pdf',size:'1024',webViewLink:'https://drive.google.com/file/d/fixtureFile/view'}]};
@@ -65,7 +69,7 @@ const refs = {config:{
 const db = new PGlite();
 try {
   await db.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; SET TIME ZONE \'UTC\';');
-  for (const filename of ['20261215000100_retina_schema.sql','20261215000200_retina_integrity.sql']) {
+  for (const filename of ['20261215000100_retina_schema.sql','20261215000200_retina_integrity.sql','20261215000300_retina_runtime.sql']) {
     await db.exec(await readFile(new URL('../../supabase/migrations/'+filename,import.meta.url),'utf8'));
   }
   const base = buildPlan(snapshot,policy,drive,refs);
@@ -83,7 +87,25 @@ try {
   const controls = {format:'retina-controls-v1',asOf:'2026-12-15',invoiceOutstandingMinor:{'INV-001':'8800'},
     accountClosingMinor:{'["INR","Cash"]':'500','["INR","Kotak"]':'500'},
     partyLedgerClosingMinor:{'["INR","party-1"]':'8800'}};
-  const result = await reconcile(db,base,controls);
+  const query=async(sql,params)=>{
+    const response=await db.query(sql,params);
+    return {...response,rowCount:response.affectedRows || response.rows.length};
+  };
+  await bootstrapRuntime({connect:async()=>({query,release(){}})},base);
+  const phase4Controls={...controls,stockClosing:[{itemId:'D.1',quantity:'7'}],
+    partyControl:[{side:'receivable',currency:'INR',partyId:'party-1',amountMinor:'8800'}],
+    postedAmounts:[{kind:'contra',currency:'INR',debitMinor:'500',creditMinor:'500'}]};
+  const result=await reconcile(db,base,controls,{additional:(client,plan)=>phase4Details(client,plan,phase4Controls)});
+  for (const group of ['counts','runtime','attachments','permissions','inventory','finance']) {
+    assert.deepEqual(result.extensions[group].filter(row=>!row.match),[],group);
+  }
+  assert.match(summarizePhase4(result),/Applied staging baseline/);
+  const mismatched=await reconcile(db,base,controls,{additional:(client,plan)=>phase4Details(client,plan,{
+    ...phase4Controls,stockClosing:[{itemId:'D.1',quantity:'8'}],
+    partyControl:[{side:'receivable',currency:'INR',partyId:'party-1',amountMinor:'8801'}],
+  })});
+  assert.equal(mismatched.extensions.inventory.filter(row=>!row.match).length,1);
+  assert.equal(mismatched.extensions.finance.filter(row=>!row.match).length,1);
   assert.equal(result.typed.reduce((s,row)=>s+row.discrepancies.length,0),0,JSON.stringify(result.typed.filter(t=>t.discrepancies.length)));
   assert.equal(result.source.discrepancies.length,0);
   assert.equal(result.inventory.rows.filter(r=>r.discrepancy).length,0);

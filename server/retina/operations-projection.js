@@ -55,14 +55,16 @@ async function writeRow(tx,table,row,old,sourceRevision) {
 }
 
 export async function projectOperations(tx,before,after,revision) {
-  const [catalog,inventory,employees,parties,lots]=await Promise.all([
-    tx.query(`SELECT sku,id FROM ${schema}.catalog_items UNION ALL SELECT alias,catalog_item_id FROM ${schema}.sku_aliases WHERE namespace='approved'`),
-    tx.query(`SELECT id FROM ${schema}.inventory_items`),
-    tx.query(`SELECT id FROM ${schema}.employees`),
-    tx.query(`SELECT id FROM ${schema}.parties`),
-    tx.query(`SELECT id FROM ${schema}.stock_lots`),
-  ]);
-  const context=[catalog.rows,...[inventory,employees,parties,lots].map(list=>list.rows.map(row=>row.id))];
+  const {rows:[reference]}=await tx.query(`SELECT
+    ARRAY(SELECT row_to_json(c) FROM (
+      SELECT sku,id FROM ${schema}.catalog_items UNION ALL
+      SELECT alias,catalog_item_id FROM ${schema}.sku_aliases WHERE namespace='approved'
+    ) c) AS catalog,
+    ARRAY(SELECT id FROM ${schema}.inventory_items) AS inventory,
+    ARRAY(SELECT id FROM ${schema}.employees) AS employees,
+    ARRAY(SELECT id FROM ${schema}.parties) AS parties,
+    ARRAY(SELECT id FROM ${schema}.stock_lots) AS lots`);
+  const context=[reference.catalog,reference.inventory,reference.employees,reference.parties,reference.lots];
   const previous=model(before,...context);
   const next=model(after,...context);
   const oldBlocked=new Set([...previous.issues.values()].filter(issue=>issue.severity==='blocked').map(issue=>issue.issue_key));

@@ -1,0 +1,18 @@
+{
+  "origin": "",
+  "vercelProtectionBypass": "",
+  "dataset": "approved-staging",
+  "samplesPerRead": 5,
+  "concurrentReadLimit": 3,
+  "personas": {
+    "manufacturing": { "cookie": "" },
+    "warehouse": { "cookie": "" },
+    "marketing": { "cookie": "" },
+    "sales": { "cookie": "" },
+    "purchase": { "cookie": "" },
+    "accounts": { "cookie": "" },
+    "legal": { "cookie": "" },
+    "hr": { "cookie": "" }
+  },
+  "cases": []
+}

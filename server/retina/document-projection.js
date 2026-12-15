@@ -26,12 +26,10 @@ function project(domain,data,{catalog,employees,projects}) {
 
 export async function projectDocument(tx,domain,before,after,revision) {
   if (!Object.hasOwn(groups,domain) || same(before,after)) return;
-  const [catalog,employees,projects]=await Promise.all([
-    tx.query(`SELECT id,sku FROM ${schema}.catalog_items`),
-    tx.query(`SELECT id FROM ${schema}.employees`),
-    tx.query(`SELECT id FROM ${schema}.projects`),
-  ]);
-  const references={catalog:catalog.rows,employees:employees.rows,projects:projects.rows};
+  const {rows:[references]}=await tx.query(`SELECT
+    ARRAY(SELECT row_to_json(c) FROM (SELECT id,sku FROM ${schema}.catalog_items) c) AS catalog,
+    ARRAY(SELECT row_to_json(e) FROM (SELECT id FROM ${schema}.employees) e) AS employees,
+    ARRAY(SELECT row_to_json(p) FROM (SELECT id FROM ${schema}.projects) p) AS projects`);
   const old=project(domain,before,references);
   const next=project(domain,after,references);
   const attachmentIds=new Map();

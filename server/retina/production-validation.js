@@ -116,6 +116,26 @@ function verifyBatches(before,after) {
   return byLot;
 }
 
+function verifyAllocation(before,demand,changes,message) {
+  const calculated=new Map();
+  const remaining=new Map(demand);
+  const ordered=[...(before.batches || [])].sort((a,b)=>String(a.expiry ?? '').localeCompare(String(b.expiry ?? '')) ||
+    String(a.received||'').localeCompare(String(b.received||'')) || a.id.localeCompare(b.id));
+  for (const lot of ordered) {
+    const sku=normalized(lot.ingredient);
+    const need=remaining.get(sku)||0;
+    if (!need || normalized(lot.condition)==='DAMAGED') continue;
+    const use=Math.min(need,scaled(lot.left));
+    if (use>0) {
+      calculated.set(lot.id,-use);
+      remaining.set(sku,need-use);
+    }
+  }
+  if ([...remaining.values()].some(Boolean)||!equalAmounts(calculated,changes)) {
+    throw new HttpError(409,message);
+  }
+}
+
 function verifyDirect(before,after,changes) {
   const prior=new Set((before.sales || []).map(row=>row.id));
   const dispatches=(after.sales || []).filter(row=>!prior.has(row.id));
@@ -129,27 +149,46 @@ function verifyDirect(before,after,changes) {
     }
     for (const line of dispatch.lines) add(demand,normalized(line.code),scaled(line.count));
   }
-  const calculated=new Map();
-  const ordered=[...(before.batches || [])].sort((a,b)=>String(a.expiry||'9999').localeCompare(String(b.expiry||'9999')) ||
-    String(a.received||'').localeCompare(String(b.received||'')) || a.id.localeCompare(b.id));
-  for (const lot of ordered) {
-    const sku=normalized(lot.ingredient);
-    const need=demand.get(sku)||0;
-    if (!need || normalized(lot.condition)==='DAMAGED') continue;
-    const use=Math.min(need,scaled(lot.left));
-    if (use>0) {
-      calculated.set(lot.id,-use);
-      demand.set(sku,need-use);
+  verifyAllocation(before,demand,changes,'Direct dispatch stock must match the available FEFO allocation.');
+}
+
+function verifyWarehouseIssues(before,after,changes) {
+  const previous=before.warehouseIssues || [];
+  const existing=new Map(previous.map(issue=>[issue.id,issue]));
+  const refs=new Set(previous.map(issue=>issue.ref));
+  const demand=new Map();
+  let added=0;
+  for (const issue of after.warehouseIssues || []) {
+    if (existing.has(issue.id)) {
+      if (!same(existing.get(issue.id),issue)) throw new HttpError(409,'An issued material challan cannot be changed.');
+      existing.delete(issue.id);
+      continue;
     }
+    const bench=(before.tables || []).find(row=>row.id===issue.benchId);
+    if (!issue.id || !issue.ref || refs.has(issue.ref) || !bench?.lines?.length || bench.materialIssue ||
+      (bench.productionSheetId || null)!==(issue.sheetId || null)) {
+      throw new HttpError(409,'The material challan must match an unissued job at its workbench.');
+    }
+    const required=bomDemand(bench.lines);
+    const submitted=new Map();
+    for (const line of issue.stock || []) {
+      const quantity=scaled(line.qty);
+      if (!line.sku || quantity<=0) throw new HttpError(400,'Invalid material issue line.');
+      add(submitted,normalized(line.sku),quantity);
+    }
+    if (!equalAmounts(required,submitted)) throw new HttpError(409,'Material quantities must match the workbench recipe.');
+    for (const [sku,quantity] of required) add(demand,sku,quantity);
+    refs.add(issue.ref);
+    added++;
   }
-  if ([...demand.values()].some(Boolean)||!equalAmounts(calculated,changes)) {
-    throw new HttpError(409,'Direct dispatch stock must match the available FEFO allocation.');
-  }
+  if (existing.size) throw new HttpError(409,'An issued material challan cannot be removed.');
+  if (added) verifyAllocation(before,demand,changes,'Warehouse issue stock must match the available FEFO allocation.');
 }
 
 export function verifyProductionSnapshot(before,after) {
   const changes=verifyBatches(before,after);
   verifyDirect(before,after,changes);
+  verifyWarehouseIssues(before,after,changes);
   const previousMenu=new Map((before.menu || []).map(row=>[row.id,row]));
   for (const product of after.menu) {
     const saved=previousMenu.get(product.id);

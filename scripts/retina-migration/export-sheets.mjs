@@ -58,8 +58,10 @@ async function exportWorkbook(client, id, roles) {
   return { id, roles, properties: metadata.properties, namedRanges: metadata.namedRanges || [], sheets };
 }
 
-main(async ([output, ...extra]) => {
-  if (!output || extra.length) stop('Usage: node export-sheets.mjs <new-private-snapshot.json>');
+main(async ([output,flag,...extra]) => {
+  if (!output || extra.length || (flag && flag!=='--verify')) {
+    stop('Usage: node export-sheets.mjs <new-private-snapshot.json> [--verify]');
+  }
   const main = process.env.RETINA_EXPORT_PRIMARY_SHEET_ID;
   const backend = process.env.RETINA_EXPORT_SCRIPT_SHEET_ID;
   const supplier = process.env.RETINA_EXPORT_SUPPLIER_SHEET_ID;
@@ -85,6 +87,18 @@ main(async ([output, ...extra]) => {
   const workbooks = [];
   const startedAt = new Date().toISOString();
   for (const [id,roles] of byId) workbooks.push(await exportWorkbook(auth,id,roles));
-  await saveJson(output, { format:'retina-sheets-v1', startedAt, finishedAt:new Date().toISOString(), workbooks });
+  const verification={mode:flag?'two-pass':'single-pass'};
+  if (flag) {
+    const checks=[];
+    for (const original of workbooks) {
+      const reread=await exportWorkbook(auth,original.id,original.roles);
+      const matches=hash(original)===hash(reread);
+      checks.push({roles:original.roles,matches});
+    }
+    verification.checks=checks;
+    verification.allMatched=checks.every(check=>check.matches);
+  }
+  await saveJson(output, { format:'retina-sheets-v1',startedAt,finishedAt:new Date().toISOString(),verification,workbooks });
   console.log('Private Sheets snapshot written for %d workbook(s).', workbooks.length);
+  if (verification.allMatched===false) stop('Workbook content changed on the verification pass. Keep this export as evidence and repeat from a stable cutoff.');
 });
