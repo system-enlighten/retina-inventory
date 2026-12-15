@@ -1,0 +1,44 @@
+-- Run as the schema owner in the dedicated Retina staging project.
+-- Provision the retina_runtime login and its password using the approved secret manager first.
+BEGIN;
+GRANT USAGE ON SCHEMA retina_inventory TO retina_runtime;
+GRANT SELECT ON retina_inventory.migration_environment,retina_inventory.api_bootstrap,
+  retina_inventory.employees,retina_inventory.employee_roles,retina_inventory.sku_aliases,
+  retina_inventory.stock_on_hand,retina_inventory.stock_source_balances,retina_inventory.stock_authority,
+  retina_inventory.invoice_balances,retina_inventory.historical_invoice_payments TO retina_runtime;
+GRANT SELECT,INSERT,UPDATE ON
+  retina_inventory.api_registers,retina_inventory.api_register_records,retina_inventory.api_requests,
+  retina_inventory.api_catalog_source,retina_inventory.api_drive_uploads,retina_inventory.api_notification_outbox,
+  retina_inventory.api_retired_entities,retina_inventory.api_accounts_journal_links,
+  retina_inventory.employee_identities,retina_inventory.attachments,retina_inventory.parties,
+  retina_inventory.catalog_items,retina_inventory.housings,retina_inventory.led_modules,retina_inventory.drivers,
+  retina_inventory.configurations,retina_inventory.boms,retina_inventory.bom_revisions,retina_inventory.bom_nodes,
+  retina_inventory.projects,retina_inventory.workstations,retina_inventory.workshop_engineers,retina_inventory.workshop_attendance,
+  retina_inventory.estimates,retina_inventory.estimate_versions,retina_inventory.estimate_lines,
+  retina_inventory.sales_orders,retina_inventory.advances,retina_inventory.production_orders,retina_inventory.production_order_lines,
+  retina_inventory.workbench_assignments,retina_inventory.job_cards,retina_inventory.material_issues,retina_inventory.material_issue_lines,
+  retina_inventory.stock_orders,retina_inventory.staged_project_lines,retina_inventory.stock_order_lines,
+  retina_inventory.purchase_requests,retina_inventory.purchase_request_lines,retina_inventory.purchase_orders,
+  retina_inventory.purchase_order_lines,retina_inventory.purchase_order_requests,retina_inventory.supplier_bills,
+  retina_inventory.inbound_receipts,retina_inventory.inbound_receipt_lines,retina_inventory.prior_purchase_lines,
+  retina_inventory.finished_goods_handovers,retina_inventory.dispatches,retina_inventory.dispatch_lines,
+  retina_inventory.invoices,retina_inventory.invoice_lines,retina_inventory.invoice_followups,retina_inventory.pickups,
+  retina_inventory.account_heads,retina_inventory.journal_entries,retina_inventory.journal_postings,retina_inventory.invoice_payments,
+  retina_inventory.bank_statement_lines,retina_inventory.bank_reconciliations,retina_inventory.bank_reconciliation_matches,
+  retina_inventory.inventory_items,retina_inventory.stock_locations,retina_inventory.stock_lots,
+  retina_inventory.stock_movements TO retina_runtime;
+GRANT SELECT ON retina_inventory.housing_variants TO retina_runtime;
+GRANT SELECT,INSERT,UPDATE ON retina_inventory.crm_accounts,retina_inventory.crm_leads,retina_inventory.crm_lead_events,
+  retina_inventory.crm_lead_selections,retina_inventory.crm_tariffs,retina_inventory.service_projects,retina_inventory.service_assets,
+  retina_inventory.service_project_events,retina_inventory.service_requests,retina_inventory.service_events,
+  retina_inventory.service_visits,retina_inventory.service_contracts,retina_inventory.attachment_links,
+  retina_inventory.rd_members,retina_inventory.rd_teams,retina_inventory.rd_projects,retina_inventory.rd_team_members,
+  retina_inventory.rd_project_teams,retina_inventory.rd_project_grants,retina_inventory.rd_project_tasks,
+  retina_inventory.rd_project_bom_items,retina_inventory.product_families,retina_inventory.product_models,retina_inventory.model_variants,
+  retina_inventory.fitting_links,retina_inventory.product_intakes,retina_inventory.department_tasks TO retina_runtime;
+GRANT DELETE ON retina_inventory.api_register_records,retina_inventory.api_retired_entities,
+  retina_inventory.api_accounts_journal_links,retina_inventory.bank_reconciliation_matches,
+  retina_inventory.rd_team_members,retina_inventory.rd_project_teams,retina_inventory.rd_project_grants TO retina_runtime;
+GRANT EXECUTE ON FUNCTION retina_inventory.post_stock_movement(text,text,text,numeric,timestamptz,text,text),
+  retina_inventory.post_invoice_payment(text,text,text,bigint,date,text,text,text) TO retina_runtime;
+COMMIT;

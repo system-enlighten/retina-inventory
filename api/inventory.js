@@ -3,13 +3,15 @@ import housingBomMaster from "../server/housing-bom-master.js";
 import housingSupplierAliases from "../server/housing-supplier-aliases.js";
 import housingDatabase from "../server/housing-database.js";
 import housingData from "../server/housing-config-data.js";
-import { applyAccountsMutation, normalizeAccountsData } from "../server/accounts-store.js";
+import { HttpError, runtimeDatabase, transaction } from '../server/retina/database.js';
+import { bindGoogleSubject, employeeFor, historicalPurchases, loadDomain, productionActions, productionCommand,
+  roster, saveDomain, saveIntake, saveVault } from '../server/retina/register-service.js';
+import { catalogRead, legacyMovement, saveProduct } from '../server/retina/inventory-store.js';
+import { uploadDrive } from '../server/retina/drive.js';
 import { draftProductFromSheet } from "../server/product-ai.js";
 import crypto from 'node:crypto';
-import { Readable } from 'node:stream';
 import pg from 'pg';
-import { OAuth2Client, JWT } from 'google-auth-library';
-import { google } from 'googleapis';
+import { OAuth2Client } from 'google-auth-library';
 
 const { Pool } = pg;
 let enlightenPool = null;
@@ -78,7 +80,7 @@ function buildRetinaOutputFromDocumentation(projectId, projectName, meta, doc, z
 }
 
 const oauth = new OAuth2Client();
-const sessionKey = () => process.env.RETINA_SESSION_SECRET || process.env.RETINA_SHARED_SECRET;
+const sessionKey = () => process.env.RETINA_STAGING_SESSION_SECRET;
 const cookieName = 'retina_session';
 const rdCookieName = 'retina_rd_session';
 function signSession(email) {
@@ -138,17 +140,6 @@ function rdDigestEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || !b) return false;
   const hash = v => crypto.createHash('sha256').update(v).digest();
   return crypto.timingSafeEqual(hash(a), hash(b));
-}
-async function appsScriptPost(url, payload, timeoutMs = 18000) {
-  const upstream = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(timeoutMs)
-  });
-  let result;
-  try { result = await upstream.json(); } catch { throw Error('Apps Script did not return JSON.'); }
-  return result;
 }
 function buildRdContext(rdCookiePayload, vaultData) {
   if (!rdCookiePayload) return null;
@@ -219,31 +210,39 @@ const DEPARTMENT_NAMES = {
   legal: 'Patent & Legal Team',
   hr: 'HR & Team Building'
 };
-function normalizeDepartment(value) {
-  return String(value || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
-}
 function accessFor(employee) {
-  const role = String(employee.Role || employee.role || 'Employee').trim().toLowerCase();
-  const assigned = normalizeDepartment(employee.Department || employee.department);
-  const department = Object.entries(DEPARTMENT_NAMES).find(([id, name]) =>
-    assigned && [id, normalizeDepartment(name), normalizeDepartment(name + ' Department')].includes(assigned))?.[0];
-  const warehouse = ['warehouse','warehouse team','warehouse department','stockroom'].includes(assigned);
-  return {role, admin:role==='admin', warehouse, departments:role==='admin' ? Object.keys(DEPARTMENT_NAMES) :
-    warehouse ? ['manufacturing'] : department ? [department] : []};
+  const admin=employee.role==='admin';
+  return {role:employee.role,admin,warehouse:employee.warehouse,
+    departments:admin?Object.keys(DEPARTMENT_NAMES):employee.department_id?[employee.department_id]:[]};
 }
-function rows(values=[]) {
-  const [header=[], ...data] = values;
-  return data.filter(r=>r.some(v=>String(v??'').trim())).map(r=>Object.fromEntries(header.map((h,i)=>[String(h).trim(),r[i]??''])));
+function verifyOrigin(req) {
+  if (req.headers['sec-fetch-site']==='cross-site') throw new HttpError(403,'Request origin is not allowed.');
+  const allowed=process.env.RETINA_STAGING_ORIGIN;
+  if (req.headers.origin && req.headers.origin!==allowed) throw new HttpError(403,'Request origin is not allowed.');
 }
-async function readTab(sheets, spreadsheetId, name) {
-  const result = await sheets.spreadsheets.values.get({spreadsheetId, range:`'${name}'!A1:AZ10000`});
-  return rows(result.data.values);
+function requestKey(req) {
+  const key=req.headers['idempotency-key'];
+  if (key!==undefined && (typeof key!=='string' || !/^[\w.:-]{1,120}$/.test(key))) {
+    throw new HttpError(400,'Invalid idempotency key.');
+  }
+  return key;
 }
-export default async function handler(req,res) {
+export function createInventoryHandler(options={}) {
+  return (req,res)=>handler(req,res,options);
+}
+
+async function handler(req,res,{
+  database=runtimeDatabase,verifier=oauth,externalFetch=fetch,drive,enrich=draftProductFromSheet,
+  enlightenDatabase=getEnlightenPool,
+}) {
   res.setHeader('Cache-Control','no-store');
   if(req.method!=='POST') return res.status(405).json({error:'POST required'});
   try {
+    verifyOrigin(req);
+    const key=requestKey(req);
     const action=req.body?.action;
+    if (typeof action!=='string') return res.status(400).json({error:'Unsupported operation'});
+
     if(action==='logout') {
       res.setHeader('Set-Cookie', [
         `${cookieName}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`,
@@ -257,34 +256,35 @@ export default async function handler(req,res) {
     if(!email) {
       const token=req.headers.authorization?.replace(/^Bearer\s+/i,'').trim();
       if(!token || !process.env.GOOGLE_CLIENT_ID) return res.status(401).json({error:'Sign in required'});
-      const ticket=await oauth.verifyIdToken({idToken:token,audience:process.env.GOOGLE_CLIENT_ID});
+      let ticket;
+      try { ticket=await verifier.verifyIdToken({idToken:token,audience:process.env.GOOGLE_CLIENT_ID}); }
+      catch { throw new HttpError(401,'Google sign-in could not be verified.'); }
       profile=ticket.getPayload();
       if(!profile?.email_verified || !profile.email?.toLowerCase().endsWith('@gmail.com'))
         return res.status(403).json({error:'Verified Gmail account required'});
       email=profile.email.toLowerCase();
       freshlyAuthenticated=true;
     }
-    const auth=new JWT({email:process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,key:process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g,'\n'),scopes:['https://www.googleapis.com/auth/spreadsheets.readonly']});
-    const sheets=google.sheets({version:'v4',auth});
-    const spreadsheetId=process.env.GOOGLE_SHEET_ID;
-    if(!spreadsheetId) throw new Error('GOOGLE_SHEET_ID is not configured');
-    const users=await readTab(sheets,spreadsheetId,'Users');
-    const employee=users.find(u=>String(u['Employee Email']||u.Email||u.email||'').toLowerCase()===email && String(u.Status||u.status||'').toLowerCase()==='active');
-    if(!employee) return res.status(403).json({error:'This Gmail account is not approved in Users sheet'});
-    if(freshlyAuthenticated && sessionKey()) setCookie(res,signSession(email),14*86400);
+    const db=await database();
+    const employee=await employeeFor(db,email);
+    if(!employee) return res.status(403).json({error:'This Gmail account is not approved for Retina.'});
+    if(freshlyAuthenticated) {
+      if (!sessionKey() || sessionKey().length<32) throw new HttpError(503,'Retina staging session signing is unavailable.');
+      await bindGoogleSubject(db,employee,profile.sub);
+      setCookie(res,signSession(email),14*86400);
+    }
     const access=accessFor(employee);
     const canSee=id=>access.departments.includes(id);
     const rdCookiePayload = verifyRdCookie(req, email);
+    const rdIsActive=async()=>Boolean(rdCookiePayload &&
+      buildRdContext(rdCookiePayload,(await loadDomain(db,'rd')).data));
     if(action==='me') return res.json({email,role:employee.Role||employee.role||'Employee',name:profile?.name||email,departments:access.departments});
     if (['rdStatus','rdBootstrap','rdLogin','rdLogout','rdLoad','rdSaveProject','rdDeleteProject','rdSaveTeam','rdSaveMember','rdSaveIntake','adminRdLoad'].includes(action)) {
       if (action === 'rdLogout') {
         setRdCookie(res, '', 0);
         return res.json({ ok: true });
       }
-      const { RETINA_SCRIPT_URL: url, RETINA_SHARED_SECRET: secret } = process.env;
-      if (!url || !secret) return res.status(503).json({ error: 'Apps Script is not configured.' });
-      const vaultRes = await appsScriptPost(url, { action: 'rdLoadVault', secret, email });
-      if (!vaultRes.ok) return res.status(502).json({ error: vaultRes.error || 'Could not load R&D vault.' });
+      const vaultRes=await loadDomain(db,'rd');
       const vault = vaultRes.data || { members: [], teams: [], projects: [] };
       const vaultRevision = Number(vaultRes.revision || 0);
       const envId = String(process.env.RETINA_RD_ID || '').trim();
@@ -293,78 +293,10 @@ export default async function handler(req,res) {
       const hasLead = hasEnvCreds || (vault.members || []).some(m => m && m.active !== false && m.role === 'lead');
 
       if (action === 'rdStatus') {
-        if (action === 'adminRdLoad') {
-        if (!access.admin) return res.status(403).json({ error: 'Admin access required.' });
+        const rdCtx = buildRdContext(rdCookiePayload, vault);
         return res.json({
-          ok: true,
-          isAdmin: true,
-          members: (vault.members || []).map(m => sanitizeRdMember(m, true)),
-          teams: vault.teams || []
-        });
-      }
-
-      if (action === 'rdSaveMember') {
-        if (!access.admin) return res.status(403).json({ error: 'Only Admin can create or manage R&D Member IDs.' });
-        const inputMember = req.body?.member;
-        if (!inputMember || typeof inputMember !== 'object') return res.status(400).json({ error: 'Invalid member payload.' });
-        const existingIdx = inputMember.id ? (vault.members || []).findIndex(m => m.id === inputMember.id) : -1;
-        const existing = existingIdx >= 0 ? vault.members[existingIdx] : null;
-        const memberId = String(inputMember.memberId || existing?.memberId || '').trim().slice(0, 60);
-        const name = String(inputMember.name || '').trim().slice(0, 120);
-        const role = inputMember.role === 'lead' ? 'lead' : 'member';
-        const active = inputMember.active !== false;
-        if (!memberId || !/^[A-Za-z0-9._-]{2,60}$/.test(memberId)) {
-          return res.status(400).json({ error: 'Member ID must be 2-60 characters (letters, numbers, ., _, -).' });
-        }
-        if (!name) return res.status(400).json({ error: 'Enter the team member name.' });
-        if ((vault.members || []).some(m => m.id !== existing?.id && String(m.memberId || '').toLowerCase() === memberId.toLowerCase())) {
-          return res.status(400).json({ error: 'That Member ID is already registered in R&D.' });
-        }
-        const password = String(inputMember.password || '');
-        if (!existing && (password.length < 6 || password.length > 1024)) {
-          return res.status(400).json({ error: 'Set an initial password of at least 6 characters.' });
-        }
-        if (existing && password && (password.length < 6 || password.length > 1024)) {
-          return res.status(400).json({ error: 'New password must be at least 6 characters.' });
-        }
-        const activeLeadsAfter = (vault.members || []).filter(m =>
-          m.id !== existing?.id && m.active !== false && m.role === 'lead').length + (active && role === 'lead' ? 1 : 0);
-        if (!hasEnvCreds && activeLeadsAfter < 1) {
-          return res.status(400).json({ error: 'Keep at least one active R&D Lead account.' });
-        }
-        const creds = password ? hashRdPassword(password) : { salt: existing.salt, hash: existing.hash };
-        const teamIds = [...new Set((Array.isArray(inputMember.teamIds) ? inputMember.teamIds : []).map(String).filter(Boolean))];
-        const saved = {
-          id: existing ? existing.id : ('rdm_' + crypto.randomUUID()),
-          memberId,
-          name,
-          role,
-          teamIds,
-          salt: creds.salt,
-          hash: creds.hash,
-          active,
-          createdAt: existing?.createdAt || new Date().toISOString()
-        };
-        if (existingIdx >= 0) vault.members[existingIdx] = saved;
-        else (vault.members ||= []).push(saved);
-        for (const t of (vault.teams || [])) {
-          const set = new Set(Array.isArray(t.memberIds) ? t.memberIds : []);
-          if (teamIds.includes(t.id)) set.add(saved.id);
-          else set.delete(saved.id);
-          t.memberIds = [...set];
-        }
-        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
-        if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not save R&D member.' });
-        return res.json({ ok: true, revision: saveRes.revision, member: sanitizeRdMember(saved, true) });
-      }
-
-      const rdCtx = buildRdContext(rdCookiePayload, vault);
-        return res.json({
-          ok: true,
-          authenticated: Boolean(rdCtx),
-          bootstrapAllowed: Boolean(access.admin && !hasLead),
-          envConfigured: hasEnvCreds,
-          member: rdCtx ? sanitizeRdMember(rdCtx.member, isRdLead(rdCtx)) : null
+          ok:true,authenticated:Boolean(rdCtx),bootstrapAllowed:Boolean(access.admin && !hasLead),
+          envConfigured:hasEnvCreds,member:rdCtx?sanitizeRdMember(rdCtx.member,isRdLead(rdCtx)):null
         });
       }
 
@@ -393,7 +325,7 @@ export default async function handler(req,res) {
           createdAt: new Date().toISOString()
         };
         vault.members = [member];
-        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+        const saveRes = await saveVault(db,vault,vaultRevision);
         if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not initialize R&D Lead.' });
         if (sessionKey()) setRdCookie(res, signRdSession(email, member.memberId, 'lead'), 12 * 3600);
         return res.json({ ok: true, authenticated: true, member: sanitizeRdMember(member, true) });
@@ -480,7 +412,7 @@ export default async function handler(req,res) {
           else set.delete(saved.id);
           t.memberIds = [...set];
         }
-        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+        const saveRes = await saveVault(db,vault,vaultRevision);
         if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not save R&D member.' });
         return res.json({ ok: true, revision: saveRes.revision, member: sanitizeRdMember(saved, true) });
       }
@@ -515,7 +447,7 @@ export default async function handler(req,res) {
 
         let regState = null;
         try {
-          const prodRes = await appsScriptPost(url, { action: 'productionLoad', secret, email });
+          const prodRes = await loadDomain(db,'production');
           if (prodRes.ok && prodRes.state) regState = prodRes.state;
         } catch {}
 
@@ -611,7 +543,7 @@ export default async function handler(req,res) {
         };
         if (existingIdx >= 0) vault.projects[existingIdx] = saved;
         else (vault.projects ||= []).push(saved);
-        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+        const saveRes = await saveVault(db,vault,vaultRevision);
         if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not save R&D project.' });
         return res.json({ ok: true, revision: saveRes.revision, project: saved });
       }
@@ -621,7 +553,7 @@ export default async function handler(req,res) {
         const id = String(req.body?.id || '').trim();
         if (!id) return res.status(400).json({ error: 'Project ID required.' });
         vault.projects = (vault.projects || []).filter(p => p.id !== id);
-        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+        const saveRes = await saveVault(db,vault,vaultRevision);
         if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not delete R&D project.' });
         return res.json({ ok: true, revision: saveRes.revision });
       }
@@ -634,7 +566,7 @@ export default async function handler(req,res) {
           vault.teams = (vault.teams || []).filter(t => t.id !== rmId);
           for (const m of (vault.members || [])) m.teamIds = (m.teamIds || []).filter(tid => tid !== rmId);
           for (const p of (vault.projects || [])) p.teamIds = (p.teamIds || []).filter(tid => tid !== rmId);
-          const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+          const saveRes = await saveVault(db,vault,vaultRevision);
           if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not remove team.' });
           return res.json({ ok: true, revision: saveRes.revision });
         }
@@ -663,7 +595,7 @@ export default async function handler(req,res) {
           else set.delete(team.id);
           m.teamIds = [...set];
         }
-        const saveRes = await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault });
+        const saveRes = await saveVault(db,vault,vaultRevision);
         if (!saveRes.ok) return res.status(saveRes.conflict ? 409 : 400).json({ error: saveRes.error || 'Could not save team.' });
         return res.json({ ok: true, revision: saveRes.revision, team });
       }
@@ -680,45 +612,18 @@ export default async function handler(req,res) {
             return res.status(403).json({ error: 'You do not have access to the linked R&D project.' });
           }
         }
-        if (publishedMenuItems.length && !lead && !access.admin) {
+        if ((publishedMenuItems.length || intake.stage==='Published') && !lead && !access.admin) {
           return res.status(403).json({ error: 'Only R&D Leads or Admins can publish products to the company catalogue.' });
         }
-        const syncRes = await appsScriptPost(url, { action: 'rdSyncProductIntake', secret, email, intake, publishedMenuItems });
-        if (!syncRes.ok) return res.status(400).json({ error: syncRes.error || 'Could not save product onboarding.' });
-        if (intake.projectId) {
-          const proj = (vault.projects || []).find(p => p.id === intake.projectId);
-          if (proj) {
-            proj.linkedIntakeIds = [...new Set([...(proj.linkedIntakeIds || []), intake.id])];
-            proj.updatedAt = new Date().toISOString();
-            await appsScriptPost(url, { action: 'rdSaveVault', secret, email, revision: vaultRevision, data: vault }).catch(() => null);
-          }
-        }
-        return res.json({ ok: true, productIntakes: syncRes.productIntakes });
+        return res.json(await saveIntake(db,{vault,vaultRevision,intake,publishedMenuItems}));
       }
     }
-    if (action === 'intakeUpload' || action === 'servicePhotoUpload') {
-      const canUpload = access.admin || access.warehouse ||
-        (canSee('manufacturing') && ['store','warehouse'].includes(access.role)) ||
-        (action === 'intakeUpload' && Boolean(rdCookiePayload));
-      if (!(action === 'servicePhotoUpload' ? canSee('sales') : canUpload)) return res.status(403).json({error:'Product onboarding edit access is required.'});
-      const folder = process.env.RETINA_PRODUCT_DOCUMENTS_FOLDER_ID;
-      if (!folder) return res.status(503).json({error:'Product document storage is not configured. Use an existing document link.'});
-      const name = String(req.body?.name || '').replace(/[\/\\]/g,'_').slice(0,180);
-      const types = {pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',ies:'text/plain',ldt:'text/plain'};
-      const extension = name.split('.').at(-1)?.toLowerCase();
-      const mimeType = Object.hasOwn(types,extension) && types[extension];
-      if (action === 'servicePhotoUpload' && !['jpg','jpeg','png','webp'].includes(extension)) return res.status(400).json({error:'Choose a JPG, PNG or WebP photo.'});
-      const encoded = req.body?.encoded;
-      if (!mimeType || typeof encoded !== 'string' || encoded.length > 4000000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))
-        return res.status(400).json({error:'Select a supported product document up to 3 MB.'});
-      const buffer = Buffer.from(encoded,'base64');
-      if (!buffer.length || buffer.length > 3000000) return res.status(400).json({error:'Product document exceeds 3 MB.'});
-      const driveAuth = new JWT({email:process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,key:process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g,'\n'),
-        scopes:['https://www.googleapis.com/auth/drive.file']});
-      const drive = google.drive({version:'v3',auth:driveAuth});
-      const result = await drive.files.create({supportsAllDrives:true,requestBody:{name,parents:[folder]},
-        media:{mimeType,body:Readable.from([buffer])},fields:'id,webViewLink'});
-      return res.json({ok:true,url:result.data.webViewLink || 'https://drive.google.com/file/d/' + result.data.id + '/view'});
+    if (action==='intakeUpload' || action==='servicePhotoUpload') {
+      const rdContext=action==='intakeUpload' && rdCookiePayload
+        ? buildRdContext(rdCookiePayload,(await loadDomain(db,'rd')).data) : null;
+      const canUpload=access.admin || access.warehouse || (canSee('manufacturing') && ['store','warehouse'].includes(access.role)) || Boolean(rdContext);
+      if (!(action==='servicePhotoUpload' ? canSee('sales') : canUpload)) return res.status(403).json({error:'Product onboarding edit access is required.'});
+      return res.json(await uploadDrive(db,{action,name:req.body.name,encoded:req.body.encoded,employeeId:employee.id,key},drive));
     }
     if (action === 'supplierMasterUnlock') {
       if (!canSee('purchase')) return res.status(403).json({error:'Purchase access is required.'});
@@ -729,13 +634,9 @@ export default async function handler(req,res) {
       if (typeof password !== 'string' || password.length > 1024 ||
           !crypto.timingSafeEqual(digest(password),digest(expected)))
         return res.status(403).json({error:'Incorrect Supplier Master password.'});
-      const sourceId = process.env.RETINA_SUPPLIER_MASTER_SHEET_ID || '1LADPQxBDBNOh112uyvJWly-9rOL4a1dAqyfhqg_NH4M';
-      const result = await sheets.spreadsheets.values.get({
-        spreadsheetId:sourceId,range:"'Supplier Master'!A3:H999",valueRenderOption:'FORMATTED_VALUE'
-      });
-      const [headers = [], ...data] = result.data.values || [];
-      if (headers.length !== 8) return res.status(502).json({error:'Supplier Master headers could not be read.'});
-      return res.json({ok:true,headers,rows:data.filter(row => row.some(value => String(value ?? '').trim()))});
+      const {data}=await loadDomain(db,'supplier');
+      if (!Array.isArray(data.headers) || data.headers.length!==8) return res.status(502).json({error:'Supplier Master headers could not be read.'});
+      return res.json({ok:true,headers:data.headers,rows:data.rows || []});
     }
     if (action === 'crmLocation') {
       if (!canSee('sales')) return res.status(403).json({error:'Sales access is required.'});
@@ -745,7 +646,7 @@ export default async function handler(req,res) {
       const key=process.env.RETINA_GEOCODING_KEY;
       if (!key) return res.status(503).json({error:'Automatic area lookup is unavailable.'});
       const params=new URLSearchParams({latlng:[latitude,longitude].join(','),key,language:'en'});
-      const response=await fetch('https://maps.googleapis.com/maps/api/geocode/json?'+params,{signal:AbortSignal.timeout(5000)}).catch(()=>null);
+      const response=await externalFetch('https://maps.googleapis.com/maps/api/geocode/json?'+params,{signal:AbortSignal.timeout(5000)}).catch(()=>null);
       const result=response?.ok ? await response.json().catch(()=>null) : null;
       if (result?.status==='ZERO_RESULTS') return res.json({ok:true,area:''});
       if (result?.status!=='OK') return res.status(502).json({error:'Automatic area lookup is unavailable.'});
@@ -754,94 +655,21 @@ export default async function handler(req,res) {
         .map(type=>components.find(component=>component.types.includes(type))?.long_name).find(Boolean);
       return res.json({ok:true,area:area || ''});
     }
-    if (['accountsLoad', 'accountsSave'].includes(action)) {
-      if (!access.admin && !canSee('accounts')) return res.status(403).json({ error: 'Accounts department access is required.' });
-      const { RETINA_SCRIPT_URL: url, RETINA_SHARED_SECRET: secret } = process.env;
-      if (!url || !secret) return res.status(503).json({ error: 'Apps Script is not configured.' });
-      const activeEmployees = users
-        .filter(u => String(u.Status || u.status || '').toLowerCase() === 'active')
-        .map((u, idx) => ({
-          id: String(u['Employee Email'] || u.Email || u.email || `EMP-${idx + 1}`).toLowerCase(),
-          name: String(u.Name || u['Employee Name'] || u['Full Name'] || u['Employee Email'] || u.Email || '').trim(),
-          email: String(u['Employee Email'] || u.Email || u.email || '').toLowerCase(),
-          department: String(u.Department || u.department || u.Departments || 'Retina').trim(),
-          role: String(u.Role || u.role || 'Team member').trim()
-        }));
-      if (action === 'accountsSave') {
-        const { revision, change } = req.body || {};
-        if (!Number.isSafeInteger(revision) || revision < 0 || !change || typeof change !== 'object' || Array.isArray(change)) {
-          return res.status(400).json({ error: 'Invalid Accounts update.' });
-        }
-        if (Buffer.byteLength(JSON.stringify(change), 'utf8') > 1500000) {
-          return res.status(413).json({ error: 'Accounts payload exceeds upload limit.' });
-        }
-        const upstream = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action, secret, email, revision, change }),
-          signal: AbortSignal.timeout(25000)
-        });
-        const result = await upstream.json();
-        if (/Unsupported backend action: accountsSave/i.test(result?.error || '')) {
-          const loadRes = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'productionLoad', secret, email }),
-            signal: AbortSignal.timeout(18000)
-          });
-          const prod = await loadRes.json();
-          if (!prod.ok || !prod.state) {
-            return res.status(502).json({ error: prod.error || 'Unable to load register for Accounts save.' });
-          }
-          const baseAcc = prod.state.accountsRegister && typeof prod.state.accountsRegister === 'object' ? prod.state.accountsRegister : {};
-          const accRev = Number(baseAcc.__rev) || 0;
-          if (revision !== accRev) {
-            return res.status(409).json({ ok: false, conflict: true, error: 'Accounts data changed elsewhere. Reload and try again.' });
-          }
-          const mutated = applyAccountsMutation(baseAcc, change, email);
-          const nextRevision = accRev + 1;
-          mutated.data.__rev = nextRevision;
-          const nextState = { ...prod.state, accountsRegister: mutated.data };
-          const saveRes = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'productionSave', secret, email, state: nextState, revision: prod.revision }),
-            signal: AbortSignal.timeout(25000)
-          });
-          const saved = await saveRes.json();
-          if (!saved.ok) {
-            return res.status(saved.conflict ? 409 : 400).json({ error: saved.error || 'Accounts save failed.' });
-          }
-          return res.json({ ok: true, revision: nextRevision, data: mutated.data, result: mutated.result, employees: activeEmployees, email });
-        }
-        return res.status(result.ok ? 200 : result.conflict ? 409 : 400).json({ ...result, employees: activeEmployees, email });
+    if (['accountsLoad','accountsSave'].includes(action)) {
+      if (!access.admin && !canSee('accounts')) return res.status(403).json({error:'Accounts department access is required.'});
+      const {revision,change}=req.body;
+      if (action==='accountsSave' && (!Number.isSafeInteger(revision) || revision<0 || !change || typeof change!=='object' || Array.isArray(change))) {
+        return res.status(400).json({error:'Invalid Accounts update.'});
       }
-      const upstream = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'accountsLoad', secret, email }),
-        signal: AbortSignal.timeout(18000)
-      });
-      const result = await upstream.json();
-      if (/Unsupported backend action: accountsLoad/i.test(result?.error || '')) {
-        const loadRes = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'productionLoad', secret, email }),
-          signal: AbortSignal.timeout(18000)
-        });
-        const prod = await loadRes.json();
-        const rawAcc = prod?.state?.accountsRegister;
-        const normalized = normalizeAccountsData(rawAcc);
-        const accRev = Number(rawAcc?.__rev) || 0;
-        return res.json({ ok: true, revision: accRev, data: normalized, employees: activeEmployees, email });
-      }
-      return res.status(result.ok ? 200 : 400).json({ ...result, employees: activeEmployees, email });
+      if (action==='accountsSave' && Buffer.byteLength(JSON.stringify(change),'utf8')>1500000) return res.status(413).json({error:'Accounts payload exceeds upload limit.'});
+      const result=action==='accountsLoad' ? await loadDomain(db,'accounts') :
+        await saveDomain(db,'accounts',{revision,change,employeeId:employee.id,email},key);
+      return res.json({...result,employees:await roster(db),email});
     }
     if (action === 'familyCatalogueAi') {
       if (!access.admin && !canSee('manufacturing')) return res.status(403).json({ error: 'Manufacturing access is required.' });
       try {
-        const draft = await draftProductFromSheet(req.body || {}, process.env);
+        const draft = await enrich(req.body || {}, process.env);
         return res.json({ ok: true, ...draft });
       } catch (err) {
         return res.status(400).json({ error: err.message || 'Unable to read catalogue.' });
@@ -849,16 +677,14 @@ export default async function handler(req,res) {
     }
     if (['crmLoad','crmSave','serviceLoad','serviceSave','productReliability'].includes(action)) {
       const reliability = action === 'productReliability';
-      if (!(reliability ? (canSee('manufacturing') || Boolean(rdCookiePayload)) : canSee('sales'))) return res.status(403).json({error:'Sales access is required.'});
-      const {RETINA_SCRIPT_URL:url, RETINA_SHARED_SECRET:secret}=process.env;
-      if (!url || !secret) return res.status(503).json({error:'Apps Script is not configured.'});
+      if (!(reliability ? (canSee('manufacturing') || await rdIsActive()) : canSee('sales'))) return res.status(403).json({error:'Sales access is required.'});
       const {revision,change}=req.body;
-      if (['crmSave','serviceSave'].includes(action) && (!Number.isSafeInteger(revision) || revision < 0 || !change ||
-          typeof change !== 'object' || Array.isArray(change) || JSON.stringify(change).length > 10000))
-        return res.status(400).json({error:'Invalid CRM update.'});
-      const upstream=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
-        body:JSON.stringify({action:reliability?'serviceLoad':action,secret,email,revision,change}),signal:AbortSignal.timeout(18000)});
-      const result=await upstream.json();
+      const mutating=action.endsWith('Save');
+      const domain=action.startsWith('crm')?'crm':'service';
+      if (mutating && (!Number.isSafeInteger(revision) || revision<0 || !change || typeof change!=='object' ||
+          Array.isArray(change) || JSON.stringify(change).length>10000)) return res.status(400).json({error:'Invalid CRM update.'});
+      const result=mutating ? await saveDomain(db,domain,{revision,change,employeeId:employee.id,email},key) :
+        await loadDomain(db,domain);
       if (reliability && result.ok) return res.json({ok:true,rows:(result.data?.requests || []).map(ticket=>({
         ref:ticket.ref,product:ticket.product || '',productName:ticket.productName || '',status:ticket.status,
         failureMode:ticket.failureMode || '',component:ticket.diagnosis?.faults || ticket.component || '',
@@ -873,7 +699,7 @@ export default async function handler(req,res) {
       const httpUrl = process.env.ENLIGHTEN_API_URL;
       const httpSecret = process.env.ENLIGHTEN_CONNECTOR_SECRET;
       if (httpUrl && httpSecret) {
-        const upstream = await fetch(httpUrl, {
+        const upstream = await externalFetch(httpUrl, {
           method:'POST', headers:{'Content-Type':'application/json','X-Retina-Secret':httpSecret},
           body:JSON.stringify({action: action === 'enlightenProjects' ? 'retinaProjects' : 'retinaTechnicalOutput', projectId: req.body?.projectId || ''}),
           signal:AbortSignal.timeout(15000)
@@ -881,7 +707,7 @@ export default async function handler(req,res) {
         const data = await upstream.json();
         return res.status(upstream.ok ? 200 : 502).json(data);
       }
-      const pool = getEnlightenPool();
+      const pool = enlightenDatabase();
       if (!pool) {
         return res.status(503).json({error:'Enlighten live connector is not configured (set ENLIGHTEN_SUPABASE_DATABASE_URL or ENLIGHTEN_API_URL). You can still upload an exported JSON file.'});
       }
@@ -914,10 +740,10 @@ export default async function handler(req,res) {
       return res.json({ ok: true, output });
     }
     if (action === 'enlightenApplicationCatalog') {
-      if (!access.admin && !canSee('manufacturing') && !canSee('sales') && !rdCookiePayload) {
+      if (!access.admin && !canSee('manufacturing') && !canSee('sales') && !await rdIsActive()) {
         return res.status(403).json({error:'Manufacturing, Sales or R&D access is required.'});
       }
-      const pool = getEnlightenPool();
+      const pool = enlightenDatabase();
       if (!pool) return res.json({ ok: true, connected: false, fittings: [], applicationImages: [], layout: null, links: [], captions: [] });
       try {
         const [fittingsRes, appImgRes, layoutRes, linksRes, captionsRes] = await Promise.all([
@@ -948,7 +774,7 @@ export default async function handler(req,res) {
         return res.json({ ok: true, connected: false, warning: err.message, fittings: [], applicationImages: [], layout: null, links: [], captions: [] });
       }
     }
-    const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceGenerate','invoiceEdit', 'invoiceIssue', 'invoiceFollowUp', 'fgCheckIn', 'readyDispatch', 'saveDispatchDetails', 'pickupUpdate', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive', 'purchaseHistoryImport', 'purchaseHistoryLinkSku', 'purchaseHistoryDelete','invoicePayment','salesProjectCreate'].includes(action);
+    const estimateWrite=productionActions.includes(action);
     if(action==='productionLoad' || action==='productionSave' || estimateWrite) {
       const manufacturing=canSee('manufacturing');
       const purchasing=canSee('purchase');
@@ -979,9 +805,7 @@ export default async function handler(req,res) {
       if(['estimateSave','estimateIssue','estimateEdit','estimateDelete','estimatePayment','salesProjectCreate'].includes(action) && !canSales)
         return res.status(403).json({error:'Sales access is required.'});
       if(action==='productionSave' && !canWrite) return res.status(403).json({error:'Manufacturing or Warehouse write access is required to update production.'});
-      const {RETINA_SCRIPT_URL:url, RETINA_SHARED_SECRET:secret}=process.env;
-      if(!url || !secret) return res.status(503).json({error:'Apps Script is not configured.'});
-      const payload={action,secret,email};
+      const payload={action,email,employeeId:employee.id};
       if(estimateWrite) {
         let est = req.body.estimate;
         if (!canReceive && canRequest) {
@@ -1001,13 +825,8 @@ export default async function handler(req,res) {
           return res.status(413).json({error:'Production register exceeds the cloud storage limit.'});
         Object.assign(payload,{state,revision});
       }
-      const upstream=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload),signal:AbortSignal.timeout(18000)});
-      let result;
-      try { result=await upstream.json(); } catch { throw Error('Apps Script did not return JSON.'); }
-      if(!result.ok) {
-        const code=result.conflict?409:400;
-        return res.status(code).json({error:result.error||'Production register request failed.'});
-      }
+      const result=action==='productionLoad' ? await loadDomain(db,'production') :
+        await productionCommand(db,payload,{canWrite,canWarehouse,canAssemble},key);
       const canReadPurchaseHistory = canRequest || purchasing;
       let purchaseHistory = [];
       let purchaseHistoryNote = "";
@@ -1025,20 +844,7 @@ export default async function handler(req,res) {
           supplier:row.supplier,price:row.cost,qty:row.qty,currency:d.currency,unit:row.unit || "",
           attachment:row.attachment || "",kind:row.kind || "Component",purchaseType:row.purchaseType || "Local",previousPurchaseId:row.id
         })));
-        const source = process.env.RETINA_PURCHASE_HISTORY_SHEET_ID;
-        if (source) {
-          try {
-            const sheet = await sheets.spreadsheets.values.get({spreadsheetId:source,
-              range:"'M_Purchase_Detail'!B4:Q2500",valueRenderOption:"UNFORMATTED_VALUE",dateTimeRenderOption:"SERIAL_NUMBER"});
-            for (const row of sheet.data.values || []) {
-              if (!row[1] || !row[9] || row[12] == null || row[12] === "" || !Number.isFinite(Number(row[12]))) continue;
-              const date = typeof row[0] === "number" ? new Date(Date.UTC(1899,11,30) + row[0]*86400000).toISOString().slice(0,10) : String(row[0] || "");
-              const currency = row[6] || (row[2] === "Local" ? "INR" : "");
-              purchaseHistory.push({date,invoice:String(row[1]),supplier:String(row[8] || ""),name:String(row[9]),sku:String(row[10] || ""),
-                price:Number(row[12]),currency,unit:"",attachment:String(row[15] || "")});
-            }
-          } catch { purchaseHistoryNote = "Historical purchase sheet is unavailable. Showing invoices recorded in Retina."; }
-        } else purchaseHistoryNote = "Showing invoices recorded in Retina. Historical Google Sheet lookup is not configured.";
+        purchaseHistory.push(...await historicalPurchases(db));
       }
       if(result.state && !manufacturing) {
         const d=result.state;
@@ -1047,7 +853,7 @@ export default async function handler(req,res) {
         const publicProducts=(d.productIntakes || []).filter(p=>p.stage==='Published').map(p=>({
           id:p.id,name:p.name,code:p.code,stage:p.stage,applicationCode:p.applicationCode,application:p.application,category:p.category,family:p.family,
           description:p.description,specifications:p.specifications,image:p.image,variants:p.variants,accessories:p.accessories,
-          documents:p.documents.filter(doc=>doc.customerVisible)
+          documents:(p.documents || []).filter(doc=>doc.customerVisible)
         }));
         result.state={name:d.name,currency:d.currency,tables:[],ingredients:[],batches:[],activity:[],menu:[],kots:[],sales:[],
           ...stockView,...salesView,productIntakes:publicProducts,
@@ -1062,13 +868,12 @@ export default async function handler(req,res) {
     if(action==='catalog') {
       const canReadStock=canSee('manufacturing') || canSee('purchase');
       if(!canReadStock && !canSee('sales')) return res.status(403).json({error:'Catalogue access denied.'});
-      const [products,stock,...catalogs]=await Promise.all([
-        readTab(sheets,spreadsheetId,'Products'),canReadStock ? readTab(sheets,spreadsheetId,'Stock') : [],
-        ...CATALOG_TABS.map(async name => { try { return await readTab(sheets,spreadsheetId,name); } catch(e) { if(e?.code===400 || e?.response?.status===400) return []; throw e; } })
-      ]);
+      const {products,stock,catalogs,nextCursor}=await catalogRead(db,canReadStock,
+        {cursor:req.body.cursor,limit:req.body.limit});
       const fields=['SKU','Product Name','Selling Price','Unit Price','Price','Number','S#','S #','S.No','S No','Status','Lumen Output','Lumens','Luminous Flux','Cutoff Angle','Cut-off Angle'];
       const publicProduct=row=>Object.fromEntries(fields.filter(field=>Object.hasOwn(row,field)).map(field=>[field,row[field]]));
-      return res.json({products:canReadStock ? products : products.map(publicProduct),stock,catalogs:Object.fromEntries(CATALOG_TABS.map((name,i)=>[name,canReadStock ? catalogs[i] : catalogs[i].map(publicProduct)]))});
+      return res.json({products:canReadStock ? products : products.map(publicProduct),stock,catalogs:Object.fromEntries(CATALOG_TABS.map(name=>[name,canReadStock ? catalogs[name] : catalogs[name].map(publicProduct)])),
+        ...(nextCursor===undefined?{}:{nextCursor})});
     }
     if(action==='saveProduct') {
       const role=String(employee.Role||employee.role||'').trim().toLowerCase();
@@ -1089,13 +894,7 @@ export default async function handler(req,res) {
       if(!['Active','Archived'].includes(status)) return res.status(400).json({error:'Invalid status'});
       if(status==='Active' && !String(clean[category==='Driver'?'code':'name']||'').trim()) return res.status(400).json({error:'Product name required'});
       if(clean.img && !/^https:\/\//i.test(clean.img)) return res.status(400).json({error:'Image URL must begin with https://'});
-      const url=process.env.RETINA_SCRIPT_URL,secret=process.env.RETINA_SHARED_SECRET;
-      if(!url||!secret) return res.status(503).json({error:'Apps Script not configured'});
-      const upstream=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({secret,action:'saveProduct',email,category,number,fields:clean,status}),redirect:'follow'});
-      const body=await upstream.text();
-      let result;try{result=JSON.parse(body)}catch{throw Error('Apps Script returned non-JSON response')}
-      if(!result.ok) return res.status(400).json({error:result.error||'Product update failed'});
-      return res.json(result);
+      return res.json(await transaction(db,tx=>saveProduct(tx,{category,number,fields:clean,status})));
     }
     if(action==='move') {
       const type=String(req.body.type||'').toUpperCase();
@@ -1105,18 +904,13 @@ export default async function handler(req,res) {
       if(!['IN','OUT'].includes(type)) return res.status(400).json({error:'Invalid movement type'});
       const items=req.body.items;
       if(!Array.isArray(items)||!items.length||items.length>100) return res.status(400).json({error:'Invalid cart'});
-      const url=process.env.RETINA_SCRIPT_URL,secret=process.env.RETINA_SHARED_SECRET;
-      if(!url||!secret) return res.status(503).json({error:'Stock writer not configured. Ask administrator to configure Apps Script.'});
-      const payload={secret,action:'move',type,email,reference:req.body.reference,id:req.body.id,items};
-      const upstream=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload),redirect:'follow'});
-      const body=await upstream.text();
-      let result;try{result=JSON.parse(body)}catch{throw Error('Apps Script returned non-JSON response. Check web app deployment permissions.')}
-      if(!result.ok) return res.status(400).json({error:result.error||'Stock update failed'});
-      return res.json(result);
+      return res.json(await transaction(db,tx=>legacyMovement(tx,{type,email,reference:req.body.reference,id:req.body.id,items})));
     }
     return res.status(400).json({error:'Unsupported operation'});
   } catch(err) {
-    console.error('Inventory API error',err);
-    return res.status(500).json({error:'Authentication or Google Sheets connection failed. Check server logs and configuration.'});
+    if (err instanceof HttpError) return res.status(err.status).json({error:err.message,...(err.status===409?{conflict:true}:{})});
+    console.error('Retina inventory request failed',err.code || err.name);
+    return res.status(500).json({error:'Retina could not complete this request.'});
   }
 }
+export default createInventoryHandler();

@@ -382,16 +382,19 @@ export function bridgeRetinaProductionData(productionDb, accountsData, employees
   }
 
   const invoices = (db.invoices || []).map(inv => {
+    const canonical = Number.isSafeInteger(inv.totalCents);
     const subtotalInr = Number(inv.total || inv.subtotal || 0);
     const gstTotalInr = Number(inv.gstTotal || inv.tax || 0);
     const grandTotalInr = Number(inv.grandTotal || (subtotalInr + gstTotalInr) || inv.amount || 0);
-    const totalPaise = Math.round(grandTotalInr * 100);
-    const taxablePaise = Math.round((subtotalInr || grandTotalInr / 1.18) * 100);
+    const totalPaise = canonical ? inv.totalCents : Math.round(grandTotalInr * 100);
+    const taxablePaise = canonical ? Number(inv.subtotalCents || 0) : Math.round((subtotalInr || grandTotalInr / 1.18) * 100);
     const taxPaise = Math.max(0, totalPaise - taxablePaise);
-    const paidFromRetina = Math.round(Number(inv.paidAmount || 0) * 100);
+    const paidFromRetina = canonical ? Number(inv.advanceCents || 0) +
+      (inv.payments || []).reduce((sum,row)=>sum+Number(row.cents || 0),0) : Math.round(Number(inv.paidAmount || 0) * 100);
     const paidFromAccounts = receiptsByInvoice.get(inv.id) || 0;
-    const paidPaise = Math.min(totalPaise, Math.max(paidFromRetina, paidFromAccounts) + (inv.status === 'Paid' && !paidFromRetina ? totalPaise : 0));
-    const intrastate = String(inv.gstType || '').toLowerCase() !== 'igst';
+    const paidPaise = canonical ? paidFromRetina :
+      Math.min(totalPaise, Math.max(paidFromRetina, paidFromAccounts) + (inv.status === 'Paid' && !paidFromRetina ? totalPaise : 0));
+    const intrastate = canonical ? inv.gstMode === 'local' : String(inv.gstType || '').toLowerCase() !== 'igst';
     return {
       id: inv.id,
       number: inv.number || inv.invoiceNumber || inv.id,
@@ -399,8 +402,8 @@ export function bridgeRetinaProductionData(productionDb, accountsData, employees
       dueDate: String(inv.dueDate || inv.date || todayIst()).slice(0, 10),
       projectId: inv.projectId || '',
       projectName: inv.project || inv.projectName || '',
-      client: inv.customer || inv.client || 'Walk-in Client',
-      gstin: inv.gstin || '',
+      client: inv.customerName || inv.customer || inv.client || 'Walk-in Client',
+      gstin: inv.customerGstin || inv.gstin || '',
       state: inv.state || '',
       documentType: 'Tax Invoice',
       status: inv.status || 'Issued',
