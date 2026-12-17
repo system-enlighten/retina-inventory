@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream';
-import { JWT } from 'google-auth-library';
+import { JWT, OAuth2Client } from 'google-auth-library';
 import { google } from 'googleapis';
 import { createHash } from 'node:crypto';
 import { digest,HttpError,schema,transaction } from './database.js';
@@ -16,11 +16,50 @@ function correctType(buffer,extension) {
   } catch { return false; }
 }
 
-function driveClient() {
-  const {RETINA_STAGING_DRIVE_SERVICE_ACCOUNT_EMAIL:email,RETINA_STAGING_DRIVE_PRIVATE_KEY:key}=process.env;
-  if (!email || !key) throw new HttpError(503,'Product document storage is not configured.');
-  const auth=new JWT({email,key:key.replace(/\\n/g,'\n'),scopes:['https://www.googleapis.com/auth/drive.file']});
-  return google.drive({version:'v3',auth});
+const driveScope='https://www.googleapis.com/auth/drive.file';
+const folderMime='application/vnd.google-apps.folder';
+
+export function stagingDriveAuth(env=process.env) {
+  if (env.VERCEL_ENV==='production') throw new HttpError(503,'Product document storage is not configured.');
+  const mode=env.RETINA_STAGING_DRIVE_MODE || 'service-account';
+  if (mode==='workspace-oauth') {
+    const {RETINA_STAGING_DRIVE_OAUTH_CLIENT_ID:clientId,RETINA_STAGING_DRIVE_OAUTH_CLIENT_SECRET:clientSecret,
+      RETINA_STAGING_DRIVE_OAUTH_REFRESH_TOKEN:refreshToken}=env;
+    if (!clientId || !clientSecret || !refreshToken) throw new HttpError(503,'Workspace Drive authorization is incomplete.');
+    const auth=new OAuth2Client({clientId,clientSecret});
+    auth.setCredentials({refresh_token:refreshToken});
+    return auth;
+  }
+  const {RETINA_STAGING_DRIVE_SERVICE_ACCOUNT_EMAIL:email,RETINA_STAGING_DRIVE_PRIVATE_KEY:key}=env;
+  if (mode!=='service-account' || !email || !key) throw new HttpError(503,'Product document storage is not configured.');
+  return new JWT({email,key:key.replace(/\\n/g,'\n'),scopes:[driveScope]});
+}
+
+export async function verifyPrivateWorkspaceFolder(drive,folder) {
+  try {
+    const {data:file}=await drive.files.get({fileId:folder,supportsAllDrives:true,
+      fields:'id,mimeType,trashed,ownedByMe,driveId,capabilities(canAddChildren,canShare)'});
+    if (file.id!==folder || file.mimeType!==folderMime || file.trashed || !file.ownedByMe || file.driveId ||
+        !file.capabilities?.canAddChildren || !file.capabilities?.canShare) {
+      throw new HttpError(503,'Workspace Drive requires a writable folder owned by the staging account.');
+    }
+    let pageToken;
+    let foundOwner=false;
+    do {
+      const {data}=await drive.permissions.list({fileId:folder,supportsAllDrives:true,pageToken,
+        fields:'nextPageToken,permissions(type,role,deleted)'});
+      for (const permission of data.permissions || []) {
+        if (permission.deleted) continue;
+        if (permission.type!=='user') throw new HttpError(503,'Workspace Drive requires a private folder shared with individual users.');
+        foundOwner ||= permission.role==='owner';
+      }
+      pageToken=data.nextPageToken;
+    } while (pageToken);
+    if (!foundOwner) throw new HttpError(503,'Workspace Drive folder permissions could not be verified.');
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(503,'Workspace Drive folder permissions could not be verified.');
+  }
 }
 
 export async function uploadDrive(db,{action,name,encoded,employeeId,key},adapter) {
@@ -42,7 +81,10 @@ export async function uploadDrive(db,{action,name,encoded,employeeId,key},adapte
   const uploadKey=digest([folder,employeeId,action,key || fingerprint]);
   let stored=(await db.query(`SELECT fingerprint,drive_file_id,link FROM ${schema}.api_drive_uploads WHERE upload_key=$1`,[uploadKey])).rows[0];
   let drive;
-  const client=()=>drive ||= adapter?.drive || driveClient();
+  const client=()=>drive ||= adapter?.drive || google.drive({version:'v3',auth:stagingDriveAuth()});
+  if (!stored?.link && (adapter?.verifyPrivateFolder || (!adapter?.drive && process.env.RETINA_STAGING_DRIVE_MODE==='workspace-oauth'))) {
+    await verifyPrivateWorkspaceFolder(client(),folder);
+  }
   if (!stored) {
     const fileId=(await client().files.generateIds({count:1,space:'drive'})).data.ids?.[0];
     if (!fileId) throw new HttpError(502,'Drive could not reserve an upload identifier.');
