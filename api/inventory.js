@@ -831,6 +831,9 @@ export default async function handler(req,res) {
           signal: AbortSignal.timeout(18000)
         });
         const prod = await loadRes.json();
+        if (!prod.ok) {
+          return res.status(502).json({ error: prod.error || 'Unable to read the Accounts register.' });
+        }
         const rawAcc = prod?.state?.accountsRegister;
         const normalized = normalizeAccountsData(rawAcc);
         const accRev = Number(rawAcc?.__rev) || 0;
