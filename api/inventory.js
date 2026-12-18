@@ -948,7 +948,7 @@ export default async function handler(req,res) {
         return res.json({ ok: true, connected: false, warning: err.message, fittings: [], applicationImages: [], layout: null, links: [], captions: [] });
       }
     }
-    const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceGenerate','invoiceEdit', 'invoiceIssue', 'invoiceFollowUp', 'fgCheckIn', 'readyDispatch', 'saveDispatchDetails', 'pickupUpdate', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive', 'purchaseHistoryImport', 'purchaseHistoryLinkSku', 'purchaseHistoryDelete','invoicePayment','salesProjectCreate'].includes(action);
+    const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceGenerate','invoiceEdit', 'invoiceIssue', 'invoiceFollowUp', 'fgCheckIn', 'readyDispatch', 'saveDispatchDetails', 'pickupUpdate', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive', 'purchaseHistoryImport', 'purchaseHistoryLinkSku', 'purchaseHistoryEditVoucher', 'purchaseHistoryDelete','invoicePayment','salesProjectCreate'].includes(action);
     if(action==='productionLoad' || action==='productionSave' || estimateWrite) {
       const manufacturing=canSee('manufacturing');
       const purchasing=canSee('purchase');
@@ -975,7 +975,7 @@ export default async function handler(req,res) {
       if(action==='purchasePrepare' && !canReceive) return res.status(403).json({error:'Purchase or Warehouse receiving access is required.'});
       if(action==='purchaseReceive' && !canWarehouse) return res.status(403).json({error:'Warehouse access is required for stock check-in.'});
       if(action==='purchaseHistoryLinkSku' && !canReceive) return res.status(403).json({error:'Purchase or Warehouse access is required to link SKUs.'});
-      if(['purchaseHistoryImport','purchaseHistoryDelete'].includes(action) && !canReceive && !canRequest) return res.status(403).json({error:'Purchase, Warehouse, or Accounts access is required.'});
+      if(['purchaseHistoryImport','purchaseHistoryDelete','purchaseHistoryEditVoucher'].includes(action) && !canReceive && !canRequest) return res.status(403).json({error:'Purchase, Warehouse, or Accounts access is required.'});
       if(['estimateSave','estimateIssue','estimateEdit','estimateDelete','estimatePayment','salesProjectCreate'].includes(action) && !canSales)
         return res.status(403).json({error:'Sales access is required.'});
       if(action==='productionSave' && !canWrite) return res.status(403).json({error:'Manufacturing or Warehouse write access is required to update production.'});
@@ -987,7 +987,7 @@ export default async function handler(req,res) {
         if (!canReceive && canRequest) {
           if (action === 'purchaseHistoryImport' && est && typeof est === 'object') {
             est = {...est, kind:'General', rows:Array.isArray(est.rows) ? est.rows.map(row => row && typeof row === 'object' ? {...row, sku:'', kind:'General'} : row) : []};
-          } else if (action === 'purchaseHistoryDelete' && est && typeof est === 'object') {
+          } else if (['purchaseHistoryDelete','purchaseHistoryEditVoucher'].includes(action) && est && typeof est === 'object') {
             est = {...est, generalOnly:true};
           }
         }

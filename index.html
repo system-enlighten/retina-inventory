@@ -2391,7 +2391,7 @@ function mountRegister(root) {
       <td>${esc(row.description)}</td><td>${esc(row.qty)} ${esc(row.unit)}</td>
       <td>${Number.isFinite(row.cost) ? priced(row.cost) : "—"}</td>
       <td>${row.attachment ? `<a href="${esc(row.attachment)}" target="_blank" rel="noopener noreferrer">Bill</a>` : "—"}</td>
-      <td>${canDeleteGen ? btn("Remove","delete-previous-purchase",row.id,"mini") : ""}</td></tr>`).join("");
+      <td>${canDeleteGen ? btn("Edit","edit-previous-purchase-voucher",row.id,"mini") : ""}${canDeleteGen ? btn("Remove","delete-previous-purchase",row.id,"mini") : ""}</td></tr>`).join("");
     const genBulkBar = canDeleteGen && genSlice.length ? `<div class="row receipt-controls">
       ${btn(genSelectedVisible === genSlice.length ? "Unselect Shown" : "Select Shown (" + genSlice.length + ")", "prev-purchase-toggle-general", "", "mini")}
       ${selectedPreviousPurchases.size ? btn("Delete Selected (" + selectedPreviousPurchases.size + ")", "delete-selected-previous-purchases", "", "primary mini") + " " + btn("Clear Selection", "prev-purchase-clear-select", "", "mini") : ""}
@@ -2899,7 +2899,7 @@ function mountRegister(root) {
       const checkInControl = !hasSku ? ""
         : row.checkedInAt ? `<span class="draft">Checked in${row.checkedInLocation ? " · " + esc(row.checkedInLocation) : ""}</span>`
         : canDispatch ? btn("Check In","checkin-previous-purchase",row.id,"mini primary") : "";
-      const actionCell = `<div class="sku-cell-wrap">${checkInControl}${hasSku && canReceive ? btn("Unlink","purchase-unlink-sku",row.id,"mini") : ""}${canReceive ? btn("Remove","delete-previous-purchase",row.id,"mini") : ""}</div>`;
+      const actionCell = `<div class="sku-cell-wrap">${checkInControl}${hasSku && canReceive ? btn("Unlink","purchase-unlink-sku",row.id,"mini") : ""}${canReceive ? btn("Edit","edit-previous-purchase-voucher",row.id,"mini") : ""}${canReceive ? btn("Remove","delete-previous-purchase",row.id,"mini") : ""}</div>`;
       const invoiceCell = `${esc(row.invoice)}${multi && isGroupStart ? `<span class="invoice-badge">${groupRows.length} items</span>` : ""}`;
       return `<tr${rowClass ? ` class="${rowClass}"` : ""}>
         ${canReceive ? `<td><input type="checkbox" data-prev-select="${esc(row.id)}" aria-label="Select purchase row" ${selectedPreviousPurchases.has(row.id) ? "checked" : ""}></td>` : ""}
@@ -7703,6 +7703,20 @@ function mountRegister(root) {
           await loadProduction();
           note("Material checked into Actual Stock (" + row.sku + ").");
         }, "Confirm Check In");
+    },
+    "edit-previous-purchase-voucher": id => {
+      const row = find(db.previousPurchases || [], id);
+      if (!row) return;
+      modal("Edit Purchase Voucher",
+        `<p>${esc(row.supplier)} · ${esc(row.description)}</p>` +
+        input("invoice", "Invoice / Voucher No.", row.invoice || "", "text", "required maxlength='120'"),
+        async form => {
+          await productionRequest("purchaseHistoryEditVoucher", {
+            estimate: { id, previousInvoice: row.invoice || "", invoice: required(form, "invoice") }
+          });
+          await loadProduction();
+          note("Purchase voucher number updated.");
+        });
     },
     "delete-previous-purchase": id => {
       const row = find(db.previousPurchases || [], id);
