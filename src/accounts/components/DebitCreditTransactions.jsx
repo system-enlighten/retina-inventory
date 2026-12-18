@@ -236,7 +236,7 @@ export default function DebitCreditTransactions({
   }
 
   const used = useMemo(() => reconciliationIds(records), [records]);
-  const entries = useMemo(() => (records || []).filter(r => r.kind === 'transaction' || (r.kind === 'reconciliation' && r.postings?.length > 0)), [records]);
+  const entries = useMemo(() => (records || []).filter(r => r.kind === 'transaction' || r.kind === 'receipt' || r.kind === 'invoicePayment' || (r.kind === 'reconciliation' && r.postings?.length > 0)), [records]);
   const isMatched = row => used.has(row.id) || row.kind === 'reconciliation';
 
   const fieldFilters = useMemo(
@@ -794,12 +794,14 @@ export default function DebitCreditTransactions({
                         <strong>{row.head || 'Contra'}</strong>
                         {row.description && <small style={{ display: 'block' }}>{row.description}</small>}
                       </td>
-                      <td>{row.beneficiary || row.projectName || '—'}</td>
+                      <td>{row.beneficiary || row.client || row.projectName || '—'}</td>
                       <td>{row.reference || row.billNumber || '—'}</td>
                       <td style={{ textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 600 }}>{formatMoney(row.amount)}</td>
                       <td>
                         {cash ? (
                           <span className="transaction-status">Cash book</span>
+                        ) : row.kind === 'invoicePayment' ? (
+                          <span className="transaction-status">Invoice payment</span>
                         ) : matched ? (
                           <span className="transaction-status matched">Matched</span>
                         ) : (

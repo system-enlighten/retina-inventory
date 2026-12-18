@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
-import { formatMoney, partyLedger, RETINA_COMPANY_NAME, todayIst } from '../lib/accounting.js';
+import { BANK_ACCOUNTS, BANK_LABELS, formatMoney, partyLedger, RETINA_COMPANY_NAME, todayIst } from '../lib/accounting.js';
 
 const ledgerHeaders = ['Date', 'Particulars', 'Vch Type', 'Vch No.', 'Debit', 'Credit'];
 const ledgerAmount = new Intl.NumberFormat('en-IN', {
@@ -12,6 +12,19 @@ function ledgerDate(date) {
   const [year, month, day] = date.split('-');
   const monthName = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(month) - 1];
   return monthName ? `${Number(day)}-${monthName}-${year.slice(-2)}` : date;
+}
+
+function ledgerParticulars(record, debit, credit) {
+  if (record.kind === 'invoice') return 'Sales';
+  if (record.kind === 'supplierBill') return 'Purchase';
+  if (record.kind === 'debtorEntry') {
+    if (!credit) return 'Sales';
+    if (!debit && record.receivedBank && !record.receivedCash && !record.rateDiff) return 'Bank';
+    if (!debit && record.receivedCash && !record.receivedBank && !record.rateDiff) return 'Cash in Hand';
+    return 'Account adjustment';
+  }
+  const account = record.bank || record.postings?.find(posting => BANK_ACCOUNTS.includes(posting.head))?.head;
+  return BANK_LABELS[account] || account || record.paymentMode || (credit ? 'Receipt' : 'Payment');
 }
 
 export default function PartyLedger({ data, bridge, onSaveMutation, readOnly, busy }) {
@@ -47,7 +60,7 @@ export default function PartyLedger({ data, bridge, onSaveMutation, readOnly, bu
     [fromDate, opening < 0 ? 'By' : 'To', 'Opening Balance', '', '', openingDebit, openingCredit],
     ...entries.map(({ record, debit, credit }) => [
       record.date, debit ? 'To' : 'By',
-      [record.head, record.description, record.projectName].filter(Boolean).join(' · '),
+      ledgerParticulars(record, debit, credit),
       record.documentType || record.kind,
       record.number || record.billNo || record.reference || '',
       debit, credit

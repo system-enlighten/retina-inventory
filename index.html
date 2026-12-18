@@ -599,8 +599,6 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
     @media(max-width:800px){.po-pos-layout{grid-template-columns:1fr}}
     .manufacturing-subtabs{display:flex;flex-direction:column;border-left:1px solid var(--soft);margin-left:12px}
     .manufacturing-subtabs .manufacturing-subtab{font-size:.72rem;padding-left:14px;white-space:normal}
-    .accounts-nav-group{font:600 .62rem/1 "Fira Code",monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding:12px 10px 4px;border-top:1px solid var(--soft);margin-top:4px}
-    .accounts-nav-group:first-child{border-top:0;margin-top:0;padding-top:4px}
     .service-photos{display:flex;flex-wrap:wrap;gap:12px}.service-photos a{display:grid;gap:4px}
     .service-photos img{display:block;width:120px;height:88px;object-fit:cover;border:1px solid var(--soft)}
     .matrix-subtabs{display:flex;gap:4px;border-bottom:1px solid var(--rule);margin:8px 0 14px;flex-wrap:wrap}
@@ -1023,31 +1021,23 @@ function mountRegister(root) {
 
   const pages = ["Production", "Inventory", "Database", "Catalogue", "Nomenclature", "Dispatch Register", "Settings", "Workbenches", "Estimates", "Invoices", "Home", "POS", "Teams & Tasks", "Production Sheets", "Supplier Aliases", "Supplier Master", "Purchase Request", "CRM", "Service Management", "Bills", "Product Onboarding", "Purchase Orders", "General Purchase Requests", "Product Reliability", "R&D Projects", "Teams & Access", "Sales Orders", "", "", "", "Home", "Payment Dashboard", "Projects & Clients", "Debit / Credit", "Petty Cash Reconciliation", "Banking", "Chart of Accounts", "Party Ledger", "Financial Reports", "GST", "Payroll", "Performance", "Timeline", "Tasks"];
   const accountsNavigation = [
-    { group: "OVERVIEW & BILLING", items: [
-      { page: 31, label: "Payment Dashboard" },
-      { page: 32, label: "Projects & Clients" },
-      { page: 19, label: "Bills" },
-      { page: 9, label: "Invoices" }
-    ]},
-    { group: "BOOKKEEPING & BANKING", items: [
-      { page: 33, label: "Debit / Credit" },
-      { page: 34, label: "Petty Cash Reconciliation" },
-      { page: 35, label: "Banking" },
-      { page: 36, label: "Chart of Accounts" },
-      { page: 37, label: "Party Ledger" },
-      { page: 38, label: "Financial Reports" }
-    ]},
-    { group: "COMPLIANCE & OPERATIONS", items: [
-      { page: 39, label: "GST" },
-      { page: 5, label: "Dispatch Register" },
-      { page: 22, label: "General Purchase Requests" }
-    ]},
-    { group: "PEOPLE & WORK", items: [
-      { page: 40, label: "Payroll" },
-      { page: 41, label: "Performance" },
-      { page: 42, label: "Timeline" },
-      { page: 43, label: "Tasks" }
-    ]}
+    { page: 31, label: "Payment Dashboard" },
+    { page: 32, label: "Projects & Clients" },
+    { page: 19, label: "Bills" },
+    { page: 9, label: "Invoices" },
+    { page: 33, label: "Debit / Credit" },
+    { page: 34, label: "Petty Cash Reconciliation" },
+    { page: 35, label: "Banking" },
+    { page: 36, label: "Chart of Accounts" },
+    { page: 37, label: "Party Ledger" },
+    { page: 38, label: "Financial Reports" },
+    { page: 39, label: "GST" },
+    { page: 5, label: "Dispatch Register" },
+    { page: 22, label: "General Purchase Requests" },
+    { page: 40, label: "Payroll" },
+    { page: 41, label: "Performance" },
+    { page: 42, label: "Timeline" },
+    { page: 43, label: "Tasks" }
   ];
   const manufacturingNavigation = [
     {page:7,label:"Workshop"},
@@ -1080,7 +1070,7 @@ function mountRegister(root) {
     {id:"marketing", name:"Marketing", scope:"Campaigns and brand materials", pages:[3]},
     {id:"sales", name:"Sales & Distribution", scope:"Billing, distribution and after-sales service", pages:[10,...salesNavigation.flatMap(section => [section.page,...(section.children || []).map(child => child.page)])]},
     {id:"purchase", name:"Purchase & Supply Chain", scope:"Suppliers, purchasing and receiving", pages:[1,21,14,15,16]},
-    {id:"accounts", name:"Accounts", scope:"Ledger, payments and reporting", pages:[30,...accountsNavigation.flatMap(g => g.items.map(i => i.page))]},
+    {id:"accounts", name:"Accounts", scope:"Ledger, payments and reporting", pages:[30,...accountsNavigation.map(entry => entry.page)]},
     {id:"legal", name:"Patent & Legal Team", scope:"Patents, IP and contracts", pages:[]},
     {id:"hr", name:"HR & Team Building", scope:"Recruitment, onboarding and training", pages:[]}
   ];
@@ -5063,7 +5053,7 @@ function mountRegister(root) {
       : department?.id === "rnd" ? rdNavigation
       : department?.id === "sales" ? salesNavigation : null;
     $("nav").innerHTML = department?.id === "accounts"
-      ? accountsNavigation.map(group => `<div class="accounts-nav-group">${esc(group.group)}</div>${group.items.map(entry => navButton(entry)).join("")}`).join("")
+      ? accountsNavigation.map(entry => navButton(entry)).join("")
       : groupedNav ? groupedNav.map(section => {
       const active = section.page === page ||
         section.children?.some(child => child.page === page) ||

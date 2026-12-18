@@ -13,6 +13,7 @@ import {
 import { KOTAK_STATEMENT_CSV_TEMPLATE, readBankStatementFile } from '../lib/kotakStatement.js';
 
 export default function BankingWorkspace({
+  invoicePayments = [],
   data,
   bridge,
   initialBank = null,
@@ -43,9 +44,9 @@ export default function BankingWorkspace({
   const lookup = useMemo(() => reconciliationIndex(records), [records]);
   const statements = useMemo(() => (cashBook ? [] : records.filter(r => r.kind === 'statement' && r.bank === activeBank)), [records, activeBank, cashBook]);
   const pending = useMemo(() => statements.filter(r => !lookup(r)), [statements, lookup]);
-  const books = useMemo(() => bankBookEntries(records, activeBank), [records, activeBank]);
+  const books = useMemo(() => bankBookEntries([...records, ...invoicePayments], activeBank), [records, invoicePayments, activeBank]);
   const used = useMemo(() => reconciliationIds(records), [records]);
-  const balanceOf = b => records.reduce((s, r) => s + (r.postings || []).filter(p => p.head === b).reduce((n, p) => n + (Number(p.debit) || 0) - (Number(p.credit) || 0), 0), 0);
+  const balanceOf = b => [...records, ...invoicePayments].reduce((s, r) => s + (r.postings || []).filter(p => p.head === b).reduce((n, p) => n + (Number(p.debit) || 0) - (Number(p.credit) || 0), 0), 0);
 
   const activeStmt = statements.find(r => r.id === selectedStmtId) || null;
   const allMatches = activeStmt
@@ -103,6 +104,21 @@ export default function BankingWorkspace({
     setSelectedStmtId(null);
     setChosen([]);
     setMessage('Statement line reconciled.');
+  }
+
+  async function undoReconciliation(reconciliation) {
+    if (!window.confirm('Undo this reconciliation and return the statement line to Pending?')) return;
+    setError('');
+    setMessage('');
+    try {
+      await onSaveMutation({ type: 'undoReconciliation', id: reconciliation.id });
+      setView('pending');
+      setSelectedStmtId(null);
+      setChosen([]);
+      setMessage('Reconciliation removed. The statement line is pending again.');
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   const activeList = cashBook ? books : view === 'pending' ? pending : view === 'books' ? books : statements;
@@ -279,7 +295,8 @@ export default function BankingWorkspace({
                       const book = cashBook || view === 'books';
                       const amt = book ? row.bookAmount : row.amount;
                       const dir = book ? row.bookDirection : row.direction;
-                      const rec = book ? row.reconciled : Boolean(lookup(row));
+                      const reconciliation = book ? null : lookup(row);
+                      const rec = book ? row.reconciled : Boolean(reconciliation);
                       return (
                         <tr key={row.id} className={activeStmt?.id === row.id ? 'is-selected' : rec ? 'reconcile-confirmed-match' : ''}>
                           <td>{row.date}</td>
@@ -299,6 +316,11 @@ export default function BankingWorkspace({
                           </td>
                           <td>
                             <span className={'reconcile-status' + (rec ? ' done' : '')}>{book ? row.status : rec ? 'Matched' : 'To Reconcile'}</span>
+                            {!readOnly && reconciliation && (
+                              <button type="button" disabled={busy} onClick={() => undoReconciliation(reconciliation)}>
+                                Undo Reconciliation
+                              </button>
+                            )}
                             {row.reversalFlag && <small style={{ display: 'block', color: '#962f24' }}>UPI Reversal</small>}
                           </td>
                           <td>{dir === 'Inflow' ? formatMoney(amt) : '—'}</td>

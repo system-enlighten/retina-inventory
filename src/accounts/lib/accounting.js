@@ -120,6 +120,39 @@ export function reconciliationIndex(records) {
   return row => byId.get(row.id) || byKey.get(statementKey(row));
 }
 
+export function invoicePaymentBookRecords(invoices = [], records = []) {
+  const paymentKey = (bank, amount, reference) =>
+    JSON.stringify([bank, amount, String(reference || '').trim().toLowerCase()]);
+  const posted = new Set(records
+    .filter(row => ['transaction', 'receipt', 'reconciliation'].includes(row.kind) && row.reference && row.direction === 'Inflow' && row.entryType !== 'Contra' && row.mode !== 'contra')
+    .flatMap(row => (row.postings || [])
+      .filter(posting => posting.head === row.bank && posting.debit > 0)
+      .map(posting => paymentKey(row.bank, Number(posting.debit), row.reference))));
+  return invoices.flatMap(invoice => (invoice.payments || []).flatMap(payment => {
+    const amount = payment.cents;
+    const reference = String(payment.reference || '').trim();
+    const bank = payment.method === 'Cash' ? 'Cash' : payment.method === 'Bank' ? 'Kotak' : '';
+    const received = new Date(payment.receivedAt || '');
+    if (!bank || !reference || !Number.isSafeInteger(amount) || amount <= 0 || !Number.isFinite(+received)) return [];
+    if (posted.has(paymentKey(bank, amount, reference))) return [];
+    return [{
+      id: JSON.stringify(['invoice-payment', invoice.id, reference]),
+      kind: 'invoicePayment',
+      invoiceId: invoice.id,
+      date: received.toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }),
+      direction: 'Inflow',
+      bank,
+      amount,
+      reference,
+      beneficiary: invoice.customerName || invoice.customer || invoice.client || invoice.project || '',
+      projectName: invoice.project || invoice.projectName || '',
+      head: 'Accounts Receivable',
+      description: `Invoice payment · ${invoice.number || invoice.invoiceNumber || invoice.id}`,
+      postings: [{ head: bank, debit: amount, credit: 0 }, { head: 'Accounts Receivable', debit: 0, credit: amount }]
+    }];
+  }));
+}
+
 export function bankBookEntries(records, bank) {
   const matched = reconciliationIds((records || []).filter(r => r.kind !== 'reconciliation' || r.bank === bank));
   let balance = 0;
@@ -145,7 +178,7 @@ export function bankBookEntries(records, bank) {
                 ? 'Matched'
                 : r.kind === 'opening'
                   ? 'Opening'
-                  : 'Manually Added'
+                  : r.kind === 'invoicePayment' ? 'Invoice payment' : 'Manually Added'
       };
     });
 }

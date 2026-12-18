@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import './accounts.css';
 import {
   bridgeRetinaProductionData,
+  invoicePaymentBookRecords,
   DEFAULT_ACCOUNTS_HEADS,
   todayIst
 } from './lib/accounting.js';
@@ -138,6 +139,10 @@ export default function AccountsRoot({ page, productionDb, onNavigatePage }) {
   };
 
   const bridge = useMemo(() => bridgeRetinaProductionData(productionDb, data, employees), [productionDb, data, employees]);
+  const invoicePayments = useMemo(
+    () => invoicePaymentBookRecords(productionDb?.invoices, data?.records),
+    [productionDb?.invoices, data?.records]
+  );
   const readOnly = needsScriptDeploy;
   const today = todayIst();
   const meta = PAGE_META[page] || PAGE_META[30];
@@ -182,7 +187,7 @@ export default function AccountsRoot({ page, productionDb, onNavigatePage }) {
       {page === 32 && <ProjectBilling bridge={bridge} loading={loading && !data} onSaveMutation={handleMutation} readOnly={readOnly} />}
       {page === 33 && (
         <DebitCreditTransactions
-          records={data?.records || []}
+          records={[...(data?.records || []), ...invoicePayments]}
           projects={bridge.projects || []}
           heads={data?.heads || DEFAULT_ACCOUNTS_HEADS}
           onSaveMutation={handleMutation}
@@ -194,6 +199,7 @@ export default function AccountsRoot({ page, productionDb, onNavigatePage }) {
       {page === 34 && <PettyCashReconciliation data={data} onSaveMutation={handleMutation} onNavigate={handleNavigate} readOnly={readOnly} busy={busy} />}
       {page === 35 && (
         <BankingWorkspace
+          invoicePayments={invoicePayments}
           data={data}
           bridge={bridge}
           initialBank={subContext.bank || null}
