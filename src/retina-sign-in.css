@@ -12,6 +12,13 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: 'Retina Avenir Light';
+  src: url('/fonts/avenir-light.woff') format('woff');
+  font-weight: 300;
+  font-display: swap;
+}
+
 html, body, #root { margin: 0; min-height: 100%; }
 
 .retina-sign-in {
@@ -34,7 +41,7 @@ html, body, #root { margin: 0; min-height: 100%; }
 
 .retina-sign-in__brand {
   margin: 0;
-  font: 400 clamp(66px, 5.17vw, 118.8px)/.9 'Retina Samarkan', Georgia, serif;
+  font: 400 clamp(53.5px, 4.19vw, 96.2px)/.9 'Retina Samarkan', Georgia, serif;
 }
 
 .retina-sign-in__tagline {
@@ -43,6 +50,7 @@ html, body, #root { margin: 0; min-height: 100%; }
   margin: 0;
   color: #aaa;
   text-align: center;
+  font-family: 'Retina Avenir Light', 'Avenir Next', sans-serif;
   font-size: calc(clamp(11px,1.15vw,23px) - 4pt);
   font-weight: 300;
 }

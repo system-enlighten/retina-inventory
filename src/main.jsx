@@ -45,7 +45,7 @@ function App(){
        {error && <p className="retina-sign-in__error" role="alert">{error}</p>}
      </div>
    </section>
-   <p className="retina-sign-in__tagline">Architectural Lighting Company</p>
+   <p className="retina-sign-in__tagline">Architectural lighting company</p>
  </main>;
 }
 createRoot(document.getElementById('root')).render(<App/>);
