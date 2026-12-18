@@ -325,6 +325,27 @@ export function partyLedger(records, invoices = [], bills = []) {
     else if (normalizedNames.get(normalized) !== key) normalizedNames.set(normalized, null);
   }
 
+  const ledgerBills = [];
+  const importedInvoices = new Map();
+  for (const bill of bills) {
+    const reference = String(bill.importedInvoiceReference || '').trim().toLowerCase();
+    const supplier = String(bill.supplier || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!reference || !supplier || supplier === 'supplier') {
+      ledgerBills.push(bill);
+      continue;
+    }
+    const key = JSON.stringify([names.get(supplier) || supplier, reference]);
+    const invoice = importedInvoices.get(key);
+    if (invoice) {
+      invoice.amountPaise += Number(bill.amountPaise) || 0;
+      if (bill.date && (!invoice.date || bill.date < invoice.date)) invoice.date = bill.date;
+    } else {
+      const firstLine = { ...bill, amountPaise: Number(bill.amountPaise) || 0 };
+      importedInvoices.set(key, firstLine);
+      ledgerBills.push(firstLine);
+    }
+  }
+
   const synthetic = [
     ...invoices.map(inv => ({
       id: inv.id,
@@ -339,7 +360,7 @@ export function partyLedger(records, invoices = [], bills = []) {
       paidPaise: inv.paidPaise || 0,
       postings: [{ head: 'Accounts Receivable', debit: inv.amountPaise, credit: 0 }]
     })),
-    ...bills.map(bill => ({
+    ...ledgerBills.map(bill => ({
       id: bill.id,
       kind: 'supplierBill',
       documentType: bill.sourceKind || 'Purchase Bill',
@@ -508,6 +529,7 @@ export function bridgeRetinaProductionData(productionDb, accountsData, employees
       id: 'PREV-' + (pp.id || pp.invoice + '-' + pp.sku),
       sourceKind: 'Purchase Bill',
       invoice: pp.invoice || 'BILL',
+      importedInvoiceReference: pp.invoice || '',
       date: String(pp.invoiceDate || pp.received || todayIst()).slice(0, 10),
       dueDate: String(pp.invoiceDate || pp.received || todayIst()).slice(0, 10),
       supplier: pp.supplier || 'Supplier',
