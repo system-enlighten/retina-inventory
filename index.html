@@ -2515,6 +2515,7 @@ function mountRegister(root) {
   const selectedPreviousPurchases = new Set();
   let lastVisiblePreviousIds = [], lastFilteredPreviousIds = [], lastGeneralPreviousIds = [];
   let linkSkuModalState = null;
+  const purchaseHistoryFilters = { supplier: "", description: "" };
   const receiptColumns = [
     ["sku","Retina SKU",195],["product","Product Name",170],["photo","Thumbnail",100],
     ["description","Description as Billed",235],["supplier","Supplier",175],
@@ -2871,7 +2872,19 @@ function mountRegister(root) {
     const unlinkedCount = all.filter(r => !String(r.sku || "").trim()).length;
     const linkedCount = all.length - unlinkedCount;
     const q = previousPurchaseQuery.trim().toLowerCase();
+    const filterValue = (row, field) => String(row[field] || "").trim().toLowerCase();
+    const filterControl = (field, label) => {
+      const choices = new Map(all.filter(row => filterValue(row, field))
+        .map(row => [filterValue(row, field), String(row[field]).trim()]));
+      return `<label>${label}<select data-purchase-history-filter="${field}">
+        <option value="">All</option>
+        ${[...choices].sort((a,b) => a[1].localeCompare(b[1])).map(([key, name]) =>
+          `<option value="${esc(key)}" ${purchaseHistoryFilters[field] === key ? "selected" : ""}>${esc(name)}</option>`).join("")}
+      </select></label>`;
+    };
     const rawFiltered = all.filter(row => {
+      if (Object.keys(purchaseHistoryFilters).some(field =>
+        purchaseHistoryFilters[field] && purchaseHistoryFilters[field] !== filterValue(row, field))) return false;
       if (previousPurchaseFilter === "unlinked" && String(row.sku || "").trim()) return false;
       if (previousPurchaseFilter === "linked" && !String(row.sku || "").trim()) return false;
       if (!q) return true;
@@ -2891,6 +2904,7 @@ function mountRegister(root) {
     if (previousPurchaseOffset > maxOffset) previousPurchaseOffset = maxOffset;
     const slice = filtered.slice(previousPurchaseOffset, previousPurchaseOffset + pageSize);
     lastFilteredPreviousIds = filtered.map(r => r.id);
+    const selectedUnlinkedCount = filtered.filter(row => selectedPreviousPurchases.has(row.id) && !String(row.sku || "").trim()).length;
     lastVisiblePreviousIds = slice.map(r => r.id);
     const allPageSelected = slice.length > 0 && slice.every(r => selectedPreviousPurchases.has(r.id));
     const allFilteredSelected = filtered.length > 0 && filtered.every(r => selectedPreviousPurchases.has(r.id));
@@ -2934,9 +2948,12 @@ function mountRegister(root) {
       <button type="button" class="btn mini" data-action="prev-purchase-filter" data-id="all" aria-pressed="${previousPurchaseFilter === "all"}">All (${all.length})</button>
       <button type="button" class="btn mini" data-action="prev-purchase-filter" data-id="unlinked" aria-pressed="${previousPurchaseFilter === "unlinked"}">Needs SKU Link (${unlinkedCount})</button>
       <button type="button" class="btn mini" data-action="prev-purchase-filter" data-id="linked" aria-pressed="${previousPurchaseFilter === "linked"}">Linked (${linkedCount})</button>
+      ${filterControl("supplier", "Supplier")}
+      ${filterControl("description", "Item description")}
       <input type="search" id="previous-purchase-search" placeholder="Search SKU, description, supplier, invoice…" value="${esc(previousPurchaseQuery)}">
       ${canReceive && slice.length ? btn(allPageSelected ? "Unselect Page" : "Select Page (" + slice.length + ")", "prev-purchase-toggle-page", "", "mini") : ""}
       ${canReceive && filtered.length > slice.length ? btn(allFilteredSelected ? "Unselect All Matching" : "Select All (" + filtered.length + ")", "prev-purchase-select-filtered", "", "mini") : ""}
+      ${canReceive && selectedUnlinkedCount ? btn("Link Selected to SKU (" + selectedUnlinkedCount + ")", "purchase-link-selected-sku", "", "primary mini") : ""}
       ${canReceive && selectedPreviousPurchases.size ? btn("Delete Selected (" + selectedPreviousPurchases.size + ")", "delete-selected-previous-purchases", "", "primary mini") + " " + btn("Clear Selection", "prev-purchase-clear-select", "", "mini") : ""}
     </div>`;
     const pager = filtered.length > pageSize ? `<div class="row receipt-controls">
@@ -2973,10 +2990,12 @@ function mountRegister(root) {
       </div>`).join("") || empty("No matching Retina SKUs found.")}</div>`;
   }
 
-  function openLinkSkuModal(mode, rowId) {
+  function openLinkSkuModal(mode, rowId, selectedIds = null) {
     const items = allLinkableSkus();
     let title = "Link Retina SKU", subtitle = "", currentSku = "", sameDescIds = [];
-    if (mode === "previous") {
+    if (selectedIds) {
+      subtitle = `Assign one SKU to ${selectedIds.length} selected unlinked purchase rows.`;
+    } else if (mode === "previous") {
       const row = find(db.previousPurchases || [], rowId);
       if (!row) return;
       subtitle = `${row.description} · ${row.supplier} · ${row.invoice}`;
@@ -2996,7 +3015,7 @@ function mountRegister(root) {
       subtitle = row.description || "Purchase receipt row";
       currentSku = row.sku || "";
     }
-    linkSkuModalState = { mode, rowId, query:"", category:"All", items, sameDescIds };
+    linkSkuModalState = { mode, rowId, query:"", category:"All", items, sameDescIds, selectedIds };
     const categories = ["All","Stockroom","Housing","LED","Driver","BOM"];
     const sameNote = sameDescIds.length ? `<label class="link-sku-check"><input type="checkbox" id="link-sku-apply-same" checked> Also link ${sameDescIds.length} other unlinked row(s) with the same description</label>` : "";
     modal(title,
@@ -7603,6 +7622,13 @@ function mountRegister(root) {
         if (button?.isConnected) button.disabled = false;
       }
     },
+    "purchase-link-selected-sku": () => {
+      const ids = lastFilteredPreviousIds.filter(id => {
+        const row = find(db.previousPurchases || [], id);
+        return row && selectedPreviousPurchases.has(id) && !String(row.sku || "").trim();
+      });
+      if (ids.length) openLinkSkuModal("previous", ids[0], ids);
+    },
     "purchase-link-sku": id => openLinkSkuModal("previous", id),
     "import-link-sku": id => openLinkSkuModal("import", id),
     "draft-link-sku": id => openLinkSkuModal("draft", id),
@@ -7617,10 +7643,10 @@ function mountRegister(root) {
     },
     "select-link-sku": async (sku, button) => {
       if (!linkSkuModalState) return;
-      const { mode, rowId, items, sameDescIds } = linkSkuModalState;
+      const { mode, rowId, items, sameDescIds, selectedIds } = linkSkuModalState;
       const chosen = sku ? items.find(i => i.id === sku) : null;
       const applySame = Boolean($("link-sku-apply-same")?.checked);
-      const ids = applySame && sku ? [rowId, ...sameDescIds] : [rowId];
+      const ids = selectedIds || (applySame && sku ? [rowId, ...sameDescIds] : [rowId]);
       if (mode === "draft") {
         const draft = receiptDrafts.get(rowId);
         if (draft && chosen) {
@@ -7647,13 +7673,13 @@ function mountRegister(root) {
       }
       if (button) button.disabled = true;
       try {
-        await productionRequest("purchaseHistoryLinkSku", {
-          estimate: {
-            ids,
-            sku: chosen ? chosen.id : "",
-            catalogItem: chosen?.catalogItem || null
-          }
-        });
+        for (let offset = 0; offset < ids.length; offset += 250) {
+          const batchIds = ids.slice(offset, offset + 250);
+          await productionRequest("purchaseHistoryLinkSku", {
+            estimate: { ids: batchIds, sku: chosen ? chosen.id : "", catalogItem: chosen?.catalogItem || null }
+          });
+          if (selectedIds) batchIds.forEach(id => selectedPreviousPurchases.delete(id));
+        }
         linkSkuModalState = null;
         $("dialog").close();
         await loadProduction();
@@ -8589,6 +8615,13 @@ function mountRegister(root) {
       } catch (error) {
         note(error.message);
       }
+      return;
+    }
+    const purchaseFilter = event.target.dataset.purchaseHistoryFilter;
+    if (Object.hasOwn(purchaseHistoryFilters, purchaseFilter)) {
+      purchaseHistoryFilters[purchaseFilter] = event.target.value;
+      previousPurchaseOffset = 0;
+      render();
       return;
     }
     if (event.target.id === "prev-purchase-select-all") {
