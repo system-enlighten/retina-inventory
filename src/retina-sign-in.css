@@ -41,7 +41,9 @@ html, body, #root { margin: 0; min-height: 100%; }
 
 .retina-sign-in__brand {
   margin: 0;
-  font: 400 clamp(53.5px, 4.19vw, 96.2px)/.9 'Retina Samarkan', Georgia, serif;
+  font: 400 65pt/.9 'Retina Samarkan', Georgia, serif;
+  letter-spacing: .16em;
+  text-indent: .16em;
 }
 
 .retina-sign-in__tagline {
@@ -50,8 +52,8 @@ html, body, #root { margin: 0; min-height: 100%; }
   margin: 0;
   color: #aaa;
   text-align: center;
-  font-family: 'Retina Avenir Light', 'Avenir Next', sans-serif;
-  font-size: calc(clamp(11px,1.15vw,23px) - 4pt);
+  font-family: 'Myriad Pro Light', 'Avenir Next', sans-serif;
+  font-size: 15pt;
   font-weight: 300;
 }
 
@@ -72,10 +74,3 @@ html, body, #root { margin: 0; min-height: 100%; }
   .retina-sign-in__content { top: 33%; }
 }
 
-@media (max-width: 600px), (max-height: 500px) {
-  .retina-sign-in__tagline { font-size: calc(10px - 4pt); }
-}
-
-@media (max-width: 600px), (max-height: 500px) and (max-width: 950px) and (pointer: coarse) {
-  .retina-sign-in__tagline { font-size: 10px; }
-}
