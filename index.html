@@ -672,8 +672,21 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
 <link rel="stylesheet" href="/production/product-guide.css?v=original-fonts">
 <script defer src="/production/product-guide.js?v=original-fonts"></script>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;700&amp;display=swap">
+<style>
+  #app[data-booting] { display: none !important; }
+  #retina-startup {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: #fbf8ee;
+    color: #203342;
+    font: 500 15px/1.5 system-ui, sans-serif;
+  }
+</style>
 </head><body>
-<div id="app" class="retina-inventory-pos directory-open">
+<div id="retina-startup" role="status">Loading departments…</div>
+<div id="app" class="retina-inventory-pos directory-open" data-booting>
 <style id="app-styles"></style>
 <div class="retina-account-bar app-chrome">
   <button type="button" data-action="logout-production">Sign out / switch account</button>
@@ -4971,6 +4984,11 @@ function mountRegister(root) {
       </div>`);
   }
 
+  function finishStartup() {
+    root.removeAttribute("data-booting");
+    document.getElementById("retina-startup")?.remove();
+  }
+
   async function loadDepartments() {
     const response = await fetch("/api/inventory", {
       method:"POST", credentials:"same-origin", headers:{"Content-Type":"application/json"},
@@ -4984,6 +5002,7 @@ function mountRegister(root) {
     if (!response.ok) throw Error(result.error || "Unable to load departments.");
     allowedDepartments = departments.filter(item => result.departments?.includes(item.id));
     render();
+    finishStartup();
     if (!loaded && allowedDepartments.some(item => item.id === "manufacturing")) {
       loadProduction().catch(error => { if (!directoryOpen) note(error.message); });
     }
@@ -4997,6 +5016,7 @@ function mountRegister(root) {
     } catch (error) {
       departmentError = error.message;
       render();
+      finishStartup();
     }
   }
 
