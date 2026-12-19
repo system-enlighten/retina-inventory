@@ -70,7 +70,15 @@ export async function loadDomain(db,domain,{collections=null,publishedOnly=false
 }
 
 export async function loadProductionView(db,{manufacturing,purchasing,billing,canReadPurchaseHistory}) {
-  if (manufacturing) return loadDomain(db,'production');
+  if (manufacturing) {
+    const result=await loadDomain(db,'production');
+    const state=result.state;
+    return {...result,state:{...state,
+      tables:(state.tables || []).map(table=>({...table,lines:table.lines ?? []})),
+      productIntakes:(state.productIntakes || []).map(product=>({...product,variants:product.variants ?? [],
+        accessories:product.accessories ?? [],documents:product.documents ?? []})),
+    }};
+  }
   const collections=new Set(['productIntakes']);
   if (purchasing) for (const key of ['purchaseOrders','pendingPurchaseReceipts','ingredients','batches','activity',
     'productionPurchaseRequests','stockOrders','previousPurchases']) collections.add(key);

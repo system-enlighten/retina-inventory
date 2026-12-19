@@ -852,7 +852,7 @@ async function handler(req,res,{
         const salesView=billing ? {salesProjects:(d.tables||[]).filter(row=>row.recordType==='project'||['Commercial','Residential','Hospitality','Other project'].includes(row.kind)).map(({id,name,address})=>({id,name,address})),billingProducts:(d.menu||[]).map(({id,code,name,price,configuration,variant,unit,specs,group,hsn,image})=>({id,code,name,price,configuration,variant,unit,specs,group,hsn,image})),sales:d.sales,warehouseFgInbox:d.warehouseFgInbox || [],readyDispatches:d.readyDispatches || [],pickups:d.pickups || [],estimates:d.estimates||[],invoices:d.invoices||[]} : {};
         const publicProducts=(d.productIntakes || []).filter(p=>p.stage==='Published').map(p=>({
           id:p.id,name:p.name,code:p.code,stage:p.stage,applicationCode:p.applicationCode,application:p.application,category:p.category,family:p.family,
-          description:p.description,specifications:p.specifications,image:p.image,variants:p.variants,accessories:p.accessories,
+          description:p.description,specifications:p.specifications,image:p.image,variants:p.variants ?? [],accessories:p.accessories ?? [],
           documents:(p.documents || []).filter(doc=>doc.customerVisible)
         }));
         result.state={name:d.name,currency:d.currency,tables:[],ingredients:[],batches:[],activity:[],menu:[],kots:[],sales:[],
