@@ -1006,9 +1006,6 @@ function mountRegister(root) {
         window.location.replace("/sign-in.html");
         return;
       }
-      if (/Unsupported backend action: productionLoad/i.test(error.message)) {
-        throw Error("The connected Apps Script version needs the production update. Deploy the new version from START_HERE.md, then retry.");
-      }
       throw error;
     }).finally(() => {
       productionLoad = null;
@@ -4911,7 +4908,7 @@ function mountRegister(root) {
       const details = order.dispatchDetails;
       const canPrepare = order.jobType === "Mock-up" && (canAccounts || canDispatch);
       return `<tr><th scope="row">${esc(order.jobReference || order.id)}</th><td>${esc(order.table)}</td>
-        <td>${order.lines.map(line => `<div><b>${esc(line.code || "—")}</b> · ${esc(line.name)} · ${esc(line.count + " " + estimateUnit(line))}</div>`).join("")}</td>
+        <td>${(order.lines || []).map(line => `<div><b>${esc(line.code || "—")}</b> · ${esc(line.name)} · ${esc(line.count + " " + estimateUnit(line))}</div>`).join("") || "—"}</td>
         <td>${details ? `${esc(details.rack)} / ${esc(details.crate)} · ${details.packages} pkg.` : (order.fgRack ? `${esc(order.fgRack)} / ${esc(order.fgCrate)} · ${order.fgPackages || 1} pkg.` : "—")}</td>
         <td>${esc(status)}</td><td>
         ${!invoice && order.jobType !== "Mock-up" && canAccounts ? btn("Generate Tax Invoice","generate-tax-invoice",order.id,"primary mini") : ""}
@@ -4928,13 +4925,13 @@ function mountRegister(root) {
 
   function sales() {
     const totalDispatched = sum(db.sales.map(s => s.total));
-    const totalUnits = sum(db.sales.flatMap(s => s.lines.map(l => l.count)));
+    const totalUnits = sum(db.sales.flatMap(s => (s.lines || []).map(l => l.count)));
     const invoices = new Map((db.invoices || []).map(invoice => [invoice.dispatchId || invoice.readyDispatchId,invoice]));
     const rows = db.sales.slice().reverse().map(s => {
       const inv = invoices.get(s.id) || (db.invoices || []).find(row => row.id === s.ref);
       return `<tr><td><b>${esc(s.id)}</b><small>${esc(s.date)}</small></td>
         <td><b>${esc(s.table)}</b><small>${esc(ticketType(s))} · ${esc(s.method || "Challan")}${s.ref ? " · " + esc(s.ref) : ""}${s.pickupRef ? " · " + esc(s.pickupRef) : ""}</small>${s.recipient ? `<small>${esc(s.recipient)} · ${esc(s.transport)}</small>` : ""}</td>
-        <td>${s.lines.map(l => `${l.count} × ${esc(l.name)}${l.circuit ? " · Circuit " + esc(l.circuit) : ""}`).join(", ")}</td>
+        <td>${(s.lines || []).map(l => `${l.count} × ${esc(l.name)}${l.circuit ? " · Circuit " + esc(l.circuit) : ""}`).join(", ") || "—"}</td>
         <td><b>${["Mock-up","Direct stock dispatch"].includes(s.jobType) ? "—" : money(s.total)}</b></td>
         <td>${s.kotIds?.length ? s.kotIds.map(id => {
           const t = find(db.kots, id);
@@ -4972,9 +4969,9 @@ function mountRegister(root) {
 
   // Tab 06: Settings & Sync
   function settings() {
-    return heading("07 / Settings", "System settings", "This production register is stored in Google Sheets.") +
+    return heading("07 / Settings", "System settings", "Production register settings.") +
       panel("07A", "Production register", `<div class="row">
-        ${btn("Reload from Google Sheets", "reload-production", "", "primary")}
+        ${btn("Reload production register", "reload-production", "", "primary")}
         ${btn("Export database to JSON", "export-db")}
         ${canSeed && revision === 0 ? btn("Load sample records", "seed-production") : ""}
         
@@ -7894,9 +7891,9 @@ function mountRegister(root) {
       window.location.replace("/sign-in.html");
     },
     "system-settings": () => {
-      modal("System Settings", `<p>This production register is stored in Google Sheets.</p>
+      modal("System Settings", `<p>Production register settings.</p>
         <div class="row">
-          ${btn("Reload from Google Sheets", "reload-production", "", "primary")}
+          ${btn("Reload production register", "reload-production", "", "primary")}
           ${btn("Export database to JSON", "export-db")}
           ${canSeed && revision === 0 ? btn("Load sample records", "seed-production") : ""}
         </div>`);
