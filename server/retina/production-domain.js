@@ -383,15 +383,18 @@ function retinaPreparePurchaseRows_(state, rows, email) {
       var po = (state.purchaseOrders || []).find(function(order) { return order.ref.toUpperCase() === row.po.toUpperCase(); });
       if (!po) return;
       if (po.status !== 'Released') throw Error('Release ' + po.ref + ' before sending its purchase for check-in.');
-      if (po.supplier.trim().toUpperCase() !== String(row.supplier).trim().toUpperCase()) throw Error('Supplier does not match ' + po.ref + '.');
+      var supplier = String(po.supplier || '').trim().toUpperCase();
+      if (!supplier) throw Error('Confirm the supplier on ' + po.ref + ' before sending its purchase for check-in.');
+      if (supplier !== String(row.supplier).trim().toUpperCase()) throw Error('Supplier does not match ' + po.ref + '.');
       var sku = row.sku.toUpperCase();
       var line = po.lines.find(function(item) { return item.sku.toUpperCase() === sku; });
       if (!line) throw Error('SKU ' + sku + ' is not on ' + po.ref + '.');
+      var poKey = po.ref.toUpperCase();
       var already = state.batches.reduce(function(total,batch) {
-        return total + (String(batch.purchaseReceipt && batch.purchaseReceipt.po || '').toUpperCase() === po.ref && batch.ingredient.toUpperCase() === sku ? batch.receivedQty : 0);
+        return total + (String(batch.purchaseReceipt && batch.purchaseReceipt.po || '').toUpperCase() === poKey && batch.ingredient.toUpperCase() === sku ? batch.receivedQty : 0);
       },0);
       var booked = pending.reduce(function(total,p) {
-        return total + (p.po.toUpperCase() === po.ref && p.sku.toUpperCase() === sku ? Number(p.qty) : 0);
+        return total + (p.po.toUpperCase() === poKey && p.sku.toUpperCase() === sku ? Number(p.qty) : 0);
       },0);
       var key = po.ref + '|' + sku;
       var requested = (submitted.get(key) || 0) + Number(row.qty);
