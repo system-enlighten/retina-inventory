@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import pg from 'pg';
 
-export const schema = 'retina_inventory';
+const synthetic = process.env.VERCEL_ENV==='preview' && process.env.RETINA_STAGING_DATASET==='synthetic-only';
+export const schema = synthetic ? 'retina_synthetic_uat' : 'retina_inventory';
 let pool;
 export class HttpError extends Error {
   constructor(status,message) {
@@ -20,7 +21,7 @@ export const same = (a,b)=>stableJson(a)===stableJson(b);
 
 function getPool() {
   if (pool) return pool;
-  const raw = process.env.RETINA_STAGING_RUNTIME_DATABASE_URL;
+  const raw = process.env[synthetic?'RETINA_STAGING_UAT_RUNTIME_DATABASE_URL':'RETINA_STAGING_RUNTIME_DATABASE_URL'];
   const ref = process.env.RETINA_STAGING_PROJECT_REF;
   if (!raw || !/^[a-z0-9]{20}$/.test(ref || '') || process.env.VERCEL_ENV==='production'
       || ref===process.env.RETINA_PRODUCTION_PROJECT_REF) throw new HttpError(503,'Retina staging database is unavailable.');
@@ -30,6 +31,10 @@ function getPool() {
     && decodeURIComponent(url.username).endsWith('.'+ref);
   if (!['postgres:','postgresql:'].includes(url.protocol) || (!direct && !pooler)
     || url.pathname!=='/postgres' || url.search || url.hash) throw new HttpError(503,'Retina staging database configuration is invalid.');
+  if (synthetic && (ref!=='ecfgfaoogufwbojzyzra' || decodeURIComponent(url.username)!==
+      (pooler ? 'retina_uat_runtime.'+ref : 'retina_uat_runtime'))) {
+    throw new HttpError(503,'Retina synthetic database must use its isolated runtime role.');
+  }
   const ca = process.env.RETINA_STAGING_RUNTIME_DB_CA?.replace(/\\n/g,'\n') || undefined;
   pool = new pg.Pool({connectionString:raw,max:3,connectionTimeoutMillis:4000,idleTimeoutMillis:10000,
     application_name:'retina-vercel-staging',ssl:{rejectUnauthorized:true,ca}});
@@ -49,10 +54,11 @@ export async function checkStagingDatabase(database=getPool()) {
   const {rows:[marker]}=await database.query(`SELECT marker.project_ref,marker.purpose,
     EXISTS (SELECT 1 FROM ${schema}.api_bootstrap WHERE singleton) AS baseline_ready
     FROM ${schema}.migration_environment marker WHERE marker.singleton`);
-  if (marker?.project_ref!==process.env.RETINA_STAGING_PROJECT_REF || marker?.purpose!=='retina-inventory-staging') {
+  if (marker?.project_ref!==process.env.RETINA_STAGING_PROJECT_REF ||
+      marker?.purpose!==(synthetic?'retina-inventory-synthetic-uat':'retina-inventory-staging')) {
     throw new HttpError(503,'Retina staging database marker is unavailable.');
   }
-  return {databaseConnected:true,baselineReady:Boolean(marker.baseline_ready)};
+  return {databaseConnected:true,baselineReady:Boolean(marker.baseline_ready),...(synthetic?{dataset:'synthetic-only'}:{})};
 }
 
 export async function transaction(db,run) {
