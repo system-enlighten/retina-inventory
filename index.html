@@ -1116,12 +1116,12 @@ function mountRegister(root) {
     mutate(next);
     saving = true;
     try {
-      note("Saving to Google Sheets…");
+      note("Saving production register…");
       const result = await productionRequest("productionSave", {state:next, revision});
       revision = result.revision;
       db = next;
       render();
-      note("Saved to Google Sheets.");
+      note("Production register saved.");
     } catch (error) {
       if (error.status === 409) throw Error("Another session updated production. Close this form and reload the register before retrying.");
       throw error;

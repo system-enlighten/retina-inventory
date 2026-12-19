@@ -153,7 +153,7 @@ export default function AccountsRoot({ page, productionDb, onNavigatePage }) {
       {needsScriptDeploy && (
         <div className="accounts-setup-banner" role="status">
           <span>
-            <strong>Read-only bridge active:</strong> Deploy updated <code>apps-script/Accounts.gs</code> &amp; <code>Code.gs</code> in Google Apps Script to enable saving Debit/Credit, Kotak CSV imports, GST filings, Payroll &amp; Party Ledger writes.
+            <strong>Accounts is read-only.</strong> Retry the connection before saving transactions, importing statements or changing ledger records.
           </span>
           <button type="button" onClick={loadAccounts}>
             Retry Sync
