@@ -951,7 +951,7 @@ export default async function handler(req,res) {
         return res.json({ ok: true, connected: false, warning: err.message, fittings: [], applicationImages: [], layout: null, links: [], captions: [] });
       }
     }
-    const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceGenerate','invoiceEdit', 'invoiceIssue', 'invoiceFollowUp', 'fgCheckIn', 'readyDispatch', 'saveDispatchDetails', 'pickupUpdate', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive', 'purchaseHistoryImport', 'purchaseHistoryLinkSku', 'purchaseHistoryEditVoucher', 'purchaseHistoryDelete','invoicePayment','salesProjectCreate'].includes(action);
+    const estimateWrite = ['estimateSave','estimateIssue','estimatePayment','estimateEdit', 'estimateDelete','invoiceGenerate','invoiceEdit', 'invoiceIssue', 'invoiceFollowUp', 'fgCheckIn', 'readyDispatch', 'saveDispatchDetails', 'pickupUpdate', 'generalPurchaseRequest', 'generalPurchaseBill', 'purchaseOrderSave', 'purchaseOrderRelease', 'purchasePrepare', 'purchaseReceive', 'purchaseHistoryImport', 'purchaseHistoryLinkSku', 'purchaseHistoryEditVoucher', 'purchaseHistoryDelete','invoicePayment','salesProjectCreate','mockupCreate','mockupPayment'].includes(action);
     if(action==='productionLoad' || action==='productionSave' || estimateWrite) {
       const manufacturing=canSee('manufacturing');
       const purchasing=canSee('purchase');
@@ -972,6 +972,7 @@ export default async function handler(req,res) {
       if(['fgCheckIn','readyDispatch','pickupUpdate'].includes(action) && !canWarehouse) return res.status(403).json({error:'Warehouse access is required.'});
       if(action==='saveDispatchDetails' && !billing && !canWarehouse) return res.status(403).json({error:'Sales, Accounts or Warehouse access is required.'});
       if(['invoiceGenerate','invoiceEdit','invoiceIssue','invoicePayment'].includes(action) && !canAccounts) return res.status(403).json({error:'Accounts access is required for tax invoicing and payment confirmation.'});
+      if(action==='mockupPayment' && !canSales && !canAccounts) return res.status(403).json({error:'Sales or Accounts access is required.'});
       if(action==='invoiceFollowUp' && !canSales && !canAccounts) return res.status(403).json({error:'Sales or Accounts access is required.'});
       if(['generalPurchaseRequest','generalPurchaseBill'].includes(action) && !canRequest) return res.status(403).json({error:'Accounts access is required.'});
       if(['purchaseOrderSave','purchaseOrderRelease'].includes(action) && !canPurchase) return res.status(403).json({error:'Purchase department access is required.'});
@@ -979,7 +980,7 @@ export default async function handler(req,res) {
       if(action==='purchaseReceive' && !canWarehouse) return res.status(403).json({error:'Warehouse access is required for stock check-in.'});
       if(action==='purchaseHistoryLinkSku' && !canReceive) return res.status(403).json({error:'Purchase or Warehouse access is required to link SKUs.'});
       if(['purchaseHistoryImport','purchaseHistoryDelete','purchaseHistoryEditVoucher'].includes(action) && !canReceive && !canRequest) return res.status(403).json({error:'Purchase, Warehouse, or Accounts access is required.'});
-      if(['estimateSave','estimateIssue','estimateEdit','estimateDelete','estimatePayment','salesProjectCreate'].includes(action) && !canSales)
+      if(['estimateSave','estimateIssue','estimateEdit','estimateDelete','estimatePayment','salesProjectCreate','mockupCreate'].includes(action) && !canSales)
         return res.status(403).json({error:'Sales access is required.'});
       if(action==='productionSave' && !canWrite) return res.status(403).json({error:'Manufacturing or Warehouse write access is required to update production.'});
       const {RETINA_SCRIPT_URL:url, RETINA_SHARED_SECRET:secret}=process.env;
@@ -1046,7 +1047,7 @@ export default async function handler(req,res) {
       if(result.state && !manufacturing) {
         const d=result.state;
         const stockView=purchasing ? {purchaseOrders:d.purchaseOrders || [],pendingPurchaseReceipts:d.pendingPurchaseReceipts || [],previousPurchases:d.previousPurchases || [],ingredients:d.ingredients,batches:d.batches,activity:d.activity,productionPurchaseRequests:d.productionPurchaseRequests || [],stockOrders:(d.stockOrders || []).map(order=>({...order,lines:order.lines.filter(line=>line.route==="Purchase")})).filter(order=>order.lines.length)} : {};
-        const salesView=billing ? {salesProjects:(d.tables||[]).filter(row=>row.recordType==='project'||['Commercial','Residential','Hospitality','Other project'].includes(row.kind)).map(({id,name,address})=>({id,name,address})),billingProducts:(d.menu||[]).map(({id,code,name,price,configuration,variant,unit,specs,group,hsn,image})=>({id,code,name,price,configuration,variant,unit,specs,group,hsn,image})),sales:d.sales,warehouseFgInbox:d.warehouseFgInbox || [],readyDispatches:d.readyDispatches || [],pickups:d.pickups || [],estimates:d.estimates||[],invoices:d.invoices||[]} : {};
+        const salesView=billing ? {mockupRequests:(d.productionSheets||[]).filter(sheet=>sheet.jobType==="Mock-up").map(({id,ref,projectId,name,status,warehouseReviewedAt})=>({id,ref,projectId,name,status,warehouseReviewedAt})),salesProjects:(d.tables||[]).filter(row=>row.recordType==='project'||['Commercial','Residential','Hospitality','Other project'].includes(row.kind)).map(({id,name,address})=>({id,name,address})),billingProducts:(d.menu||[]).map(({id,code,name,price,configuration,variant,unit,specs,group,hsn,image,recipe})=>({id,code,name,price,configuration,variant,unit,specs,group,hsn,image,hasApprovedBom:Boolean(Object.keys(recipe || {}).length)})),sales:d.sales,warehouseFgInbox:d.warehouseFgInbox || [],readyDispatches:d.readyDispatches || [],pickups:d.pickups || [],estimates:d.estimates||[],invoices:d.invoices||[]} : {};
         const publicProducts=(d.productIntakes || []).filter(p=>p.stage==='Published').map(p=>({
           id:p.id,name:p.name,code:p.code,stage:p.stage,applicationCode:p.applicationCode,application:p.application,category:p.category,family:p.family,
           description:p.description,specifications:p.specifications,image:p.image,variants:p.variants,accessories:p.accessories,

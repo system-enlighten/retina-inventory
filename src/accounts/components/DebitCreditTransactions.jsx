@@ -274,7 +274,9 @@ export default function DebitCreditTransactions({
   const deletable = visible.filter(r => r.kind === 'transaction');
   const selectedRows = deletable.filter(r => selectedIds.has(r.id));
   const selectedPreview = preview?.rows.filter(r => r.selected) || [];
-  const invalidPreviewCount = selectedPreview.filter(r => Boolean(validateFormRow(r))).length;
+  const previewIssues = preview?.rows.map(validateFormRow) || [];
+  const invalidPreviewCount = preview?.rows.filter((row, index) => row.selected && previewIssues[index]).length || 0;
+  const firstInvalidIndex = preview?.rows.findIndex((row, index) => row.selected && previewIssues[index]) ?? -1;
 
   return (
     <section className={'design-transactions' + (initialEdit ? ' transaction-edit-only' : '')}>
@@ -521,6 +523,24 @@ export default function DebitCreditTransactions({
           <p className="accounts-period-control">
             Review suggested Heads and Parties before posting. Reversal rows (`REV-UPI`) are deselected automatically.
           </p>
+          <div className="accounts-actions">
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginRight: 12, fontSize: 12 }}>
+              <input type="checkbox" checked={autoMatch} onChange={e => setAutoMatch(e.target.checked)} />
+              Auto-match with Kotak statement lines
+            </label>
+            <button type="button" disabled={readOnly || busy || !selectedPreview.length || invalidPreviewCount > 0} onClick={() => postRows(selectedPreview)}>
+              {busy ? 'Saving…' : `Save selected (${selectedPreview.length})`}
+            </button>
+            <button type="button" disabled={busy} onClick={() => setPreview(null)}>
+              Cancel
+            </button>
+          </div>
+          {firstInvalidIndex >= 0 && (
+            <p className="accounts-period-control" role="status">
+              {invalidPreviewCount} selected row(s) need attention. Row {firstInvalidIndex + 1}: {previewIssues[firstInvalidIndex]}
+              {' Correct or deselect the flagged rows to save.'}
+            </p>
+          )}
           <TransactionReviewTable>
             <thead>
               <tr>
@@ -609,7 +629,12 @@ export default function DebitCreditTransactions({
                       ))
                     ) : r.bank}
                   </td>
-                  <td>{r.amount}</td>
+                  <td>
+                    <input aria-label={`Amount for row ${i + 1}`} type="number" min="0.01" step="0.01" value={r.amount}
+                      onChange={e => setPreview(p => ({
+                        ...p, rows: p.rows.map((row, index) => index === i ? { ...row, amount: e.target.value } : row)
+                      }))} />
+                  </td>
                   <td>
                     {r.entryType === 'Contra' ? (
                       'Contra Transfer'
@@ -650,23 +675,15 @@ export default function DebitCreditTransactions({
                   </td>
                   <td>{r.paymentMode}</td>
                   <td>{r.reference}</td>
-                  <td>{r.description}</td>
+                  <td>
+                    {r.description}
+                    {r.selected && previewIssues[i] && <small style={{display:'block', color:'#962f24'}}>Row {i + 1}: {previewIssues[i]}</small>}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </TransactionReviewTable>
-          <div className="accounts-actions">
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginRight: 12, fontSize: 12 }}>
-              <input type="checkbox" checked={autoMatch} onChange={e => setAutoMatch(e.target.checked)} />
-              Auto-match with Kotak statement lines
-            </label>
-            <button type="button" disabled={busy || !selectedPreview.length || invalidPreviewCount > 0} onClick={() => postRows(selectedPreview)}>
-              {invalidPreviewCount > 0 ? `Resolve ${invalidPreviewCount} row(s)` : `Post ${selectedPreview.length} selected`}
-            </button>
-            <button type="button" onClick={() => setPreview(null)}>
-              Cancel
-            </button>
-          </div>
+
         </div>
       )}
 

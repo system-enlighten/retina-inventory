@@ -683,6 +683,12 @@ svg.symbol, svg.dish-icon, .symbol, .dish-icon {
     color: #203342;
     font: 500 15px/1.5 system-ui, sans-serif;
   }
+.purchase-history-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:12px;margin:12px 0}
+.purchase-history-card{background:var(--white,#fffdf6);border:1px solid var(--rule,#a4aeaa)}
+.purchase-history-photo{aspect-ratio:4/3;display:grid;place-items:center;background:#f1f3ee}
+.purchase-history-photo img,.purchase-history-photo span{grid-area:1/1}
+.purchase-history-photo img{width:100%;height:100%;object-fit:contain;z-index:1;background:#f1f3ee}
+.purchase-history-card-body{display:grid;gap:5px;padding:10px;overflow-wrap:anywhere}
 </style>
 </head><body>
 <div id="retina-startup" role="status">Loading departments…</div>
@@ -1732,7 +1738,7 @@ function mountRegister(root) {
     return estimate?.salesOrder || {
       ref: sheet.salesOrderRef || estimate?.ref || sheet.ref,
       releasedAt: estimate?.payment?.receivedAt || sheet.createdAt || "",
-      priority: "Standard", route: estimate?.source?.projectId ? "Enlighten technical table" : estimate ? "Direct BOQ" : "Existing production sheet"
+      priority: "Standard", route: sheet.jobType === "Mock-up" ? "Mock-up request" : estimate?.source?.projectId ? "Enlighten technical table" : estimate ? "Direct BOQ" : "Existing production sheet"
     };
   }
 
@@ -1764,8 +1770,9 @@ function mountRegister(root) {
             else if (sku) {
               const code = String(sku).trim().toUpperCase();
               const ingredient = (data.ingredients || []).find(i => i.id.toUpperCase() === code);
-              if (ingredient && !baseKeys.has(code)) {
-                required.set(ingredient.id, (required.get(ingredient.id) || 0) + factor * Number(line.count || 0));
+              if ((ingredient || sheet.jobType === "Mock-up") && !baseKeys.has(code)) {
+                const key = ingredient?.id || code;
+                required.set(key, (required.get(key) || 0) + factor * Number(line.count || 0));
               }
             }
           }
@@ -1787,6 +1794,9 @@ function mountRegister(root) {
       if (other.id === sheet.id) continue;
       if (["Built","Ready for FG Check-in","Ready for dispatch","Dispatched","Closed"].includes(other.status)) continue;
       if (other.materialChallan) continue;
+      if (other.jobType === "Mock-up" && !other.warehouseReviewedAt) continue;
+      if (sheet.jobType === "Mock-up" && other.status === "Draft" &&
+          (other.createdAt || "") > (sheet.createdAt || "")) continue;
       for (const [sku, qty] of sheetBomRequirements(data, other)) {
         reservedByOthers.set(sku, (reservedByOthers.get(sku) || 0) + qty);
       }
@@ -1880,8 +1890,12 @@ function mountRegister(root) {
         empty("No production purchase drafts yet."));
   }
 
+  function mockupReadyForBench(sheet) {
+    return sheet.jobType !== "Mock-up" || Boolean(sheet.warehouseReviewedAt);
+  }
+
   function nextReadySheet(data) {
-    return orderedDrafts(data).find(sheet => sheet.lines.length && !sheet.pending?.length && !productionReviewPending(data,sheet) && !sheetMaterialCheck(data,sheet).some(row => row.short > 0));
+    return orderedDrafts(data).find(sheet => mockupReadyForBench(sheet) && sheet.lines.length && !sheet.pending?.length && !productionReviewPending(data,sheet) && !sheetMaterialCheck(data,sheet).some(row => row.short > 0));
   }
 
   function productionQueue() {
@@ -1896,7 +1910,7 @@ function mountRegister(root) {
       return `<tr><td>${index+1}</td><th scope="row">${esc(order.ref)}</th><td>${esc(sheet.name)}</td>
         <td>${esc(order.route)}${sheet.kind && sheet.kind !== "Direct" ? " · " + esc(sheet.kind) : ""}</td>
         <td>${esc(order.priority)}${order.priorityReason ? "<small> · " + esc(order.priorityReason) + "</small>" : ""}</td>
-        <td>${reviewing ? "Technical mapping review" : blocked ? "Awaiting BOM match" : short ? "Awaiting materials" : sheet.id === next?.id ? "Next ready" : "Ready"}</td>
+        <td>${reviewing ? "Technical mapping review" : blocked ? "Awaiting BOM match" : !mockupReadyForBench(sheet) ? "Awaiting Warehouse review" : short ? "Awaiting materials" : sheet.id === next?.id ? "Next ready" : "Ready"}</td>
         <td>${btn("Open sheet","production-sheet",sheet.id,"mini")}</td></tr>`;
     }).join("")) : empty("No released sales orders are waiting for production.");
     const groups = [
@@ -2909,7 +2923,30 @@ function mountRegister(root) {
     const allPageSelected = slice.length > 0 && slice.every(r => selectedPreviousPurchases.has(r.id));
     const allFilteredSelected = filtered.length > 0 && filtered.every(r => selectedPreviousPurchases.has(r.id));
     let prevInvoiceKey = null, bandIndex = 0;
-    const rowsHtml = slice.map(row => {
+    const linkedRows = slice.filter(row => String(row.sku || "").trim());
+    const unlinkedRows = slice.filter(row => !String(row.sku || "").trim());
+    const skuCatalog = linkedRows.length ? new Map(allLinkableSkus().map(item => [item.id.toUpperCase(), item])) : new Map();
+    const linkedCards = linkedRows.map(row => {
+      const item = skuCatalog.get(String(row.sku).trim().toUpperCase());
+      const name = item?.name || row.description || row.sku;
+      const actions = (row.checkedInAt ? `<small>Checked in · ${esc(row.checkedInLocation || "Warehouse")}</small>` :
+        canDispatch ? btn("Check In","checkin-previous-purchase",row.id,"mini primary") : "") +
+        (canReceive ? btn("Unlink","purchase-unlink-sku",row.id,"mini") +
+          btn("Edit","edit-previous-purchase-voucher",row.id,"mini") +
+          btn("Remove","delete-previous-purchase",row.id,"mini") : "");
+      return `<article class="purchase-history-card">
+        <div class="purchase-history-photo">${item?.image ? `<img src="${esc(item.image)}" alt="${esc(name)}" loading="lazy" decoding="async" onerror="this.hidden=true">` : ""}<span>Photo unavailable</span></div>
+        <div class="purchase-history-card-body">
+          <small>${esc(row.sku)}</small><strong>${esc(name)}</strong>
+          <b>${esc(row.qty)} ${esc(row.unit || "")}</b>
+          <small>${esc([row.supplier,row.invoice,row.invoiceDate].filter(Boolean).join(" · "))}</small>
+          ${row.cost == null ? "" : `<small>Unit cost · ${priced(row.cost)}</small>`}
+          <div class="row">${canReceive ? `<label><input type="checkbox" data-prev-select="${esc(row.id)}" ${selectedPreviousPurchases.has(row.id) ? "checked" : ""}> Select</label>` : ""}
+          ${row.attachment ? `<a href="${esc(row.attachment)}" target="_blank" rel="noopener noreferrer">Bill</a>` : ""}${actions}</div>
+        </div>
+      </article>`;
+    }).join("");
+    const rowsHtml = unlinkedRows.map(row => {
       const invKey = invoiceKeyOf(row);
       const groupRows = invoiceGroups.get(invKey) || [row];
       const isGroupStart = invKey !== prevInvoiceKey;
@@ -2965,9 +3002,9 @@ function mountRegister(root) {
       [165,"Retina SKU"],[175,"Product Name"],[80,"Thumbnail"],[235,"Description as Billed"],[175,"Supplier"],
       [130,"Invoice No."],[105,"Invoice Date"],[100,"Type"],[95,"Qty"],[110,"Unit Cost"],[70,"Bill"],[235,"Actions"]];
     return panel("","Uploaded Previous Purchases",
-      controls + pager + (rowsHtml ? housingDatabaseGrid("Uploaded Previous Purchases", cols.map(c => c[0]),
+      controls + pager + (linkedCards ? `<div class="purchase-history-cards">${linkedCards}</div>` : "") + (rowsHtml ? housingDatabaseGrid("Uploaded Previous Purchases", cols.map(c => c[0]),
         cols.map(([w,label],i) => (canReceive && i === 0) ? `<th scope="col">${label}</th>` : `<th scope="col">${esc(label)}</th>`).join(""), rowsHtml)
-        : empty("No uploaded previous purchases match this filter.")));
+        : linkedCards ? "" : empty("No uploaded previous purchases match this filter.")));
   }
 
   function linkSkuListMarkup() {
@@ -4924,7 +4961,8 @@ function mountRegister(root) {
       const invoice = find(db.invoices || [],order.invoiceId);
       const pickup = (db.pickups || []).find(p => p.readyDispatchId === order.id || (invoice && p.invoiceId === invoice.id));
       const bal = invoice ? invoiceBalance(invoice) : 0;
-      const status = order.jobType === "Mock-up" ? (order.dispatchDetails?.challan ? "Ready for dispatch" : "Delivery challan required")
+      const mockupPaymentPending = order.jobType === "Mock-up" && order.mockupPaymentCents > 0 && !order.mockupPayment;
+      const status = order.jobType === "Mock-up" ? (mockupPaymentPending ? "Payment pending · " + money(order.mockupPaymentCents / 100) : order.dispatchDetails?.challan ? "Ready for dispatch" : "Delivery challan required")
         : !invoice ? "Awaiting Accounts Tax Invoice"
         : invoice.status !== "Issued" ? "Issue invoice · " + invoice.id
         : bal > 0 ? "Payment pending · " + money(bal / 100)
@@ -4941,9 +4979,10 @@ function mountRegister(root) {
         ${invoice && invoice.status !== "Issued" && canAccounts ? btn("Issue invoice","issue-workshop-invoice",invoice.id,"primary mini") : ""}
         ${invoice && invoice.status === "Issued" && bal > 0 && (canSales || canAccounts) ? btn("Payment Follow-Up","invoice-followup",invoice.id,"mini") : ""}
         ${invoice && invoice.status === "Issued" && bal > 0 && canAccounts ? btn("Record Payment","billing-payment",invoice.id + ":invoice","primary mini") : ""}
+        ${mockupPaymentPending && (canSales || canAccounts) ? btn("Confirm Full Payment","mockup-payment",order.id,"mini primary") : ""}
         ${canPrepare ? btn(details?.challan ? "Edit challan" : "Add delivery challan","prepare-dispatch",order.id,"mini") : ""}
         ${pickup?.status === "Pickup Requested" && canDispatch ? btn("Confirm Pickup","pickup-collect",pickup.id,"primary mini") : ""}
-        ${(order.jobType === "Mock-up" && details && canDispatch) ? btn("Confirm dispatch","ready-dispatch",order.id,"primary mini") : ""}</td></tr>`;
+        ${(order.jobType === "Mock-up" && details?.challan && canDispatch && !mockupPaymentPending) ? btn("Confirm dispatch","ready-dispatch",order.id,"primary mini") : ""}</td></tr>`;
     }).join("");
     return panel("","Ready for Dispatch",rows ? grid(["Job reference","Project","Finished items","Rack / crate","Status","Actions"],rows) : empty("No workshop orders are waiting."));
   }
@@ -5555,11 +5594,14 @@ function mountRegister(root) {
     const check = (project ? `<p><strong>${esc(project.name)}</strong>${project.address ? `<br>${esc(project.address)}` : ""}</p>` : "") +
       (lines || empty(project ? "Choose products from the catalogue." : "Select a project to start an estimate.")) +
       (project && lines ? `<div class="row between total line"><strong>Total</strong><strong>${money(estimateTotal(quoteLines) / 100)}</strong></div>` +
-        btn("Generate & view estimate","quote-save","","primary") : "");
+        btn("Generate & view estimate","quote-save","","primary") : "") +
+      (project ? btn("Create Mock-up Request","mockup-create","","mini") : "");
+    const mockups = (db.mockupRequests || db.productionSheets || []).filter(row => row.projectId === project?.id && (row.jobType === "Mock-up" || db.mockupRequests));
+    const mockupList = mockups.map(row => `<div class="row between line"><strong>${esc(row.ref)}</strong><span>${esc(row.status === "Draft" ? (row.warehouseReviewedAt ? "Warehouse reviewed" : "Awaiting Warehouse review") : row.status)}</span></div>`).join("");
     return heading("","Sales POS","Select a project, then configure and price the products.",btn("+ Add Project","sales-project-new","","primary")) +
       `<div class="split sales-pos-layout"><div>${panel("","Projects",projectCards ? `<div class="tiles">${projectCards}</div>` : empty("No projects yet."),"plan")}
       ${panel("","Select Products",productCards(cards))}</div>
-      <aside class="sales-pos-check">${panel("","Current Estimate",check)}</aside></div>`;
+      <aside class="sales-pos-check">${panel("","Current Estimate",check)}${mockupList ? panel("","Mock-up Requests",mockupList) : ""}</aside></div>`;
   }
 
   function addQuoteProduct(item) {
@@ -6326,6 +6368,27 @@ function mountRegister(root) {
         },"Save draft for Purchase");
     },
     "workshop-production-sheets": () => { $("dialog").close(); actions.page("13"); },
+    "mockup-warehouse-review": async id => {
+      await update(data => {
+      if (!canWarehouse) throw Error("Warehouse access is required.");
+      const sheet = find(data.productionSheets || [], id);
+      if (sheet?.jobType !== "Mock-up" || sheet.status !== "Draft" || sheet.warehouseReviewedAt) {
+        throw Error("Select a mock-up awaiting Warehouse review.");
+      }
+      const materials = sheetMaterialCheck(data, sheet);
+      const shortages = materials.filter(row => row.short > 0);
+      if (shortages.length) {
+        const drafts = data.productionPurchaseRequests ||= [];
+        drafts.push({ref:"PR-" + String(drafts.length + 1).padStart(4,"0"),sheetId:id,sheetRef:sheet.ref,status:"Requested",lines:shortages});
+      }
+      sheet.warehousePickList = materials.filter(row => row.qty > row.short).map(row => ({
+        sku:row.sku, name:row.name, qty:row.qty - row.short, unit:row.unit
+      }));
+      sheet.warehouseReviewedAt = new Date().toISOString();
+      });
+      $("dialog").close();
+      actions["production-sheet"](id);
+    },
     "production-sheet": id => {
       const sheet = find(db.productionSheets || [],id);
       if (!sheet) return;
@@ -6339,12 +6402,19 @@ function mountRegister(root) {
       const rows = sheet.lines.map(line => `<tr><td>${esc(line.code || line.name)}<br>${sourceLocation(line)}</td><td>${cutLength(line)}</td><td>${esc(line.count)}</td><td>${esc(line.bomRevision || "—")}</td>
         <td>${Object.entries(line.recipe || {}).map(([sku,qty]) => `${esc(sku)} × ${esc(qty * line.count)}`).join("<br>")}</td></tr>`).join("");
       modal(sheet.ref + " · " + sheet.name, `<p>${esc(order.ref)} · ${esc(order.route)} · ${esc(order.priority)}</p><p>${esc(sheet.status)}${sheet.bench ? " · " + esc(sheet.bench) : ""}</p>` +
+        (sheet.requirement ? `<p>${esc(sheet.requirement)}</p>` : "") +
         grid(["Product / circuit","Cut length","Quantity","BOM revision","Parts required"],rows) +
         (page === 13 ? productionBomMarkup(db,sheet) : "") +
         (materials.length ? "<h3>Stock check · Multi-level BOM & Reservations</h3>" +
           grid(["Stockroom SKU","Required","On hand","Reserved (other sheets)","Free stock","Short","Unit"],materials.map(row =>
             `<tr><th scope="row">${esc(row.sku)}</th><td>${esc(row.qty)}</td><td>${esc(row.onHand)}</td><td>${esc(row.reserved || 0)}</td><td>${esc(row.free ?? row.onHand)}</td><td>${esc(row.short)}</td><td>${esc(row.unit)}</td></tr>`).join("")) : "") +
-        (canDraftPurchase ? btn((db.productionPurchaseRequests || []).some(row => row.sheetId === id) ?
+        (sheet.warehousePickList?.length && sheet.status === "Draft" ?
+          "<h3>Warehouse staging list · hold until the kit is complete</h3>" +
+          grid(["SKU","Material","Quantity to stage","Unit"],sheet.warehousePickList.map(row =>
+            `<tr><th scope="row">${esc(row.sku)}</th><td>${esc(row.name)}</td><td>${esc(row.qty)}</td><td>${esc(row.unit)}</td></tr>`).join("")) : "") +
+        (sheet.jobType === "Mock-up" && sheet.status === "Draft" && !sheet.warehouseReviewedAt && canWarehouse
+          ? btn("Confirm stock check and send shortages to Purchase","mockup-warehouse-review",id,"primary") : "") +
+        (canDraftPurchase && sheet.jobType !== "Mock-up" ? btn((db.productionPurchaseRequests || []).some(row => row.sheetId === id) ?
           "Update purchase draft" : "Raise purchase draft","production-purchase-draft",id) : "") +
         (pending.length ? "<h3>SKUs awaiting a unique product with an approved BOM</h3><ul>" +
           pending.map(item => `<li>${esc(item.sku)} × ${esc(item.count)} · ${cutLength(item)} · ${sourceLocation(item)}</li>`).join("") + "</ul>" +
@@ -6366,7 +6436,8 @@ function mountRegister(root) {
           bench.lines = structuredClone(current.lines);
           bench.productionSheetId = id;
           bench.jobReference = current.ref;
-          if (current.paymentRequired) bench.jobType = "Sale";
+          if (current.jobType === "Mock-up") bench.jobType = "Mock-up";
+          else if (current.paymentRequired) bench.jobType = "Sale";
         }) : undefined,"Send to workbench");
     },
     "production-sheet-match": async id => {
@@ -6410,6 +6481,54 @@ function mountRegister(root) {
       if (!item) return;
       if (housingRecord(item)) configureHousing(item,null,addQuoteProduct);
       else addQuoteProduct(item);
+    },
+    "mockup-create": () => {
+      const project = find(quoteProjects(),quoteProject);
+      if (!project) throw Error("Select a project first.");
+      const draft = quoteDrafts.get(project.id) || { id:crypto.randomUUID(), lines:[] };
+      quoteDrafts.set(project.id,draft);
+      const lines = structuredClone(draft.lines);
+      const products = (db.billingProducts || db.menu).filter(item =>
+        item.code && (item.hasApprovedBom || Object.keys(item.recipe || {}).length));
+      const id = draft.mockupRequestId ||= crypto.randomUUID();
+      modal("Create Mock-up Request", `<p>${esc(project.name)}</p><ul id="mockup-products"></ul>` +
+        options("product","Approved product",[["","Select a product"], ...products.map(product => [product.id,product.code + " · " + product.name])],"") +
+        input("productQty","Quantity",1,"number","min='1' max='1000000' step='1'") +
+        '<button type="button" class="btn mini" id="mockup-add-product">Add Product</button>' +
+        input("requirement","Project requirement / mock-up instructions","","text","required maxlength='500'") +
+        input("payment","Amount to collect before dispatch",estimateTotal(lines) / 100 || "","number","required min='0.01' step='0.01'"),
+        async form => {
+          if (!lines.length) throw Error("Add at least one product.");
+          const result = await productionRequest("mockupCreate", {estimate:{id,projectId:project.id,lines,
+            requirement:required(form,"requirement"), paymentCents:number(read(form,"payment"),100,1)}});
+          delete draft.mockupRequestId;
+          await loadProduction();
+          note(`Mock-up ${result.estimate.ref} sent for Warehouse stock check.`);
+        }, "Send to Warehouse");
+      const form = $("dialog").querySelector("form");
+      const list = $("mockup-products");
+      const refreshList = () => {
+        list.innerHTML = lines.map((line,index) =>
+          `<li>${esc(line.sku)} · ${esc(line.name)} × ${esc(line.count)} <button type="button" class="btn mini" data-mockup-remove="${index}">Remove</button></li>`).join("");
+      };
+      $("mockup-add-product").onclick = () => {
+        const product = find(products,form.elements.product.value);
+        const count = Number(form.elements.productQty.value);
+        if (!product || !Number.isSafeInteger(count) || count < 1 || count > 1000000 || lines.length >= 300) {
+          form.querySelector(".error").textContent = "Select an approved product and valid quantity. Maximum 300 lines.";
+          return;
+        }
+        lines.push({productId:product.id,sku:product.code,name:product.name,count});
+        form.querySelector(".error").textContent = "";
+        refreshList();
+      };
+      list.onclick = event => {
+        const button = event.target.closest("[data-mockup-remove]");
+        if (!button) return;
+        lines.splice(Number(button.dataset.mockupRemove),1);
+        refreshList();
+      };
+      refreshList();
     },
     "quote-save": () => {
       const project = find(quoteProjects(),quoteProject);
@@ -7259,12 +7378,24 @@ function mountRegister(root) {
         grid(["SKU","Material","Quantity","Unit","Location"],issue.stock.map(line =>
           `<tr><td>${esc(line.sku)}</td><td>${esc(line.name)}</td><td>${esc(line.qty)}</td><td>${esc(line.unit)}</td><td>${esc(line.location)}</td></tr>`).join("")));
     },
+    "mockup-payment": id => {
+      const order = find(db.readyDispatches || [],id);
+      if (!order) return;
+      modal("Confirm Mock-up Payment", `<p>Full payment · ${money(order.mockupPaymentCents / 100)}</p>` +
+        input("reference","Payment reference","","text","required maxlength='120'"),
+        async form => {
+          await productionRequest("mockupPayment", {estimate:{id,reference:required(form,"reference")}});
+          await loadProduction();
+        }, "Confirm full payment");
+    },
     "warehouse-issue": id => {
       const bench = find(db.tables,id);
       if (!bench?.lines.length) return;
       const sheet = find(db.productionSheets || [],bench.productionSheetId);
       requireCurrentJobCard(bench);
-      const uses = allocate(db,bench.lines);
+      const issueLines = (data, job, linkedSheet) => linkedSheet?.jobType === "Mock-up"
+        ? [{ count:1, recipe:Object.fromEntries(sheetBomRequirements(data,linkedSheet)) }] : job.lines;
+      const uses = allocate(db,issueLines(db,bench,sheet));
       modal("Warehouse checkout",
         grid(["SKU","Material","Quantity","Rack / crate"],uses.map(({item,batch,used}) =>
           `<tr><td>${esc(item.id)}</td><td>${esc(item.name)}</td><td>${esc(used+" "+item.unit)}</td><td>${esc(locationOf(batch))}</td></tr>`).join("")) +
@@ -7275,7 +7406,7 @@ function mountRegister(root) {
           requireCurrentJobCard(current);
           const ref = required(form,"challan");
           if ((data.warehouseIssues || []).some(issue => issue.ref === ref)) throw Error("That challan is already used.");
-          const stock = allocate(data,current.lines).map(({item,batch,used}) => {
+          const stock = allocate(data,issueLines(data,current,find(data.productionSheets || [],current.productionSheetId))).map(({item,batch,used}) => {
             batch.left -= used;
             movement(data,batch,-used,"Warehouse issue · " + ref);
             return {sku:item.id,name:item.name,unit:item.unit,qty:used,location:locationOf(batch)};
@@ -7333,6 +7464,7 @@ function mountRegister(root) {
           checkedOutAt:new Date().toISOString(),
           jobType:current.jobType || "Mock-up",jobReference:current.jobReference || "",productionSheetId:sheet?.id,
           estimateId:sheet?.estimateId || estimate?.id || "",
+          ...(sheet?.jobType === "Mock-up" ? {mockupPaymentCents:sheet.mockupPaymentCents} : {}),
           lines:structuredClone(current.lines),stock:current.materialIssue?.stock || [],
           kotIds:data.kots.filter(ticket => ticket.tableId === id && ticket.checkId === current.checkId).map(ticket => ticket.id),
           total:current.jobType === "Mock-up" ? 0 : total(current.lines)};
