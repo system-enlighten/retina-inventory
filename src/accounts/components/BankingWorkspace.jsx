@@ -67,7 +67,7 @@ export default function BankingWorkspace({
     setSplitMatch(false);
     setChosen(matches.some(match => match.id === focusTransactionId) ? [focusTransactionId] : []);
     setForm({
-      head: row.suggestedHead || '',
+      head: heads.some(([head]) => head === row.suggestedHead) ? row.suggestedHead : '',
       projectId: '',
       beneficiary: row.beneficiary || '',
       classification: '',
