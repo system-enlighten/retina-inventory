@@ -1,0 +1,77 @@
+@font-face {
+  font-family: 'Retina Samarkan';
+  src: url('/fonts/samarkan.woff') format('woff');
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Myriad Pro Light';
+  src: url('/fonts/myriad-pro-light.otf') format('opentype');
+  font-weight: 300;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Retina Avenir Light';
+  src: url('/fonts/avenir-light.woff') format('woff');
+  font-weight: 300;
+  font-display: swap;
+}
+
+html, body, #root { margin: 0; min-height: 100%; }
+
+.retina-sign-in {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: #171717 url('/retina-sign-in-light.jpg') 80% center / cover no-repeat;
+  color: #fff;
+  font-family: 'Myriad Pro Light', 'Avenir Next', sans-serif;
+}
+
+.retina-sign-in__content {
+  position: absolute;
+  top: 44%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(90%, 32rem);
+  text-align: center;
+}
+
+.retina-sign-in__brand {
+  margin: 0;
+  font: 400 65pt/.9 'Retina Samarkan', Georgia, serif;
+  letter-spacing: .16em;
+  text-indent: .16em;
+  transform: translateY(-2.35vh);
+}
+
+.retina-sign-in__tagline {
+  position: absolute;
+  inset: auto 16px max(2.7vh, env(safe-area-inset-bottom));
+  margin: 0;
+  color: #aaa;
+  text-align: center;
+  font-family: 'Myriad Pro Light', 'Avenir Next', sans-serif;
+  font-size: 15pt;
+  font-weight: 300;
+}
+
+.retina-sign-in__access {
+  margin-top: clamp(12px, 1.8vh, 24px);
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  min-height: 40px;
+}
+
+.retina-sign-in__google { display: flex; justify-content: center; min-height: 32px; }
+.retina-sign-in__status, .retina-sign-in__error { margin: 0; font-size: 14px; line-height: 1.5; }
+.retina-sign-in__error { color: #ffb7a8; overflow-wrap: anywhere; }
+
+@media (orientation: portrait) {
+  .retina-sign-in { background-position: 69% center; }
+  .retina-sign-in__content { top: 33%; }
+}
+
