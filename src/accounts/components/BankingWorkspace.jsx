@@ -44,7 +44,10 @@ export default function BankingWorkspace({
   const cashBook = activeBank === 'Cash';
 
   const lookup = useMemo(() => reconciliationIndex(records), [records]);
-  const statements = useMemo(() => (cashBook ? [] : records.filter(r => r.kind === 'statement' && r.bank === activeBank)), [records, activeBank, cashBook]);
+  const statements = useMemo(() => (
+    cashBook ? [] : records.filter(row => row.kind === 'statement' && row.bank === activeBank)
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+  ), [records, activeBank, cashBook]);
   const pending = useMemo(() => statements.filter(r => !lookup(r)), [statements, lookup]);
   const books = useMemo(() => bankBookEntries([...records, ...invoicePayments], activeBank), [records, invoicePayments, activeBank]);
   const used = useMemo(() => reconciliationIds(records), [records]);
@@ -87,9 +90,13 @@ export default function BankingWorkspace({
         rows.push(...parsed);
       }
       if (!rows.length) throw Error('No transactions found in the uploaded statement.');
-      const res = await onSaveMutation({ type: 'importStatements', rows, autoMatch: true });
+      const { result } = await onSaveMutation({ type: 'importStatements', rows, autoMatch: true });
+      setQuery('');
+      setSelectedStmtId(null);
       setView('pending');
-      setMessage(`${res.imported} statement lines imported · ${res.duplicates} duplicates skipped · ${res.matched} matched automatically.`);
+      setMessage([result?.imported, result?.duplicates, result?.matched].every(Number.isSafeInteger)
+        ? `${result.imported} statement lines imported · ${result.duplicates} duplicates skipped · ${result.matched} matched automatically.`
+        : 'Statement upload completed. See Statement History for the saved lines.');
     } catch (err) {
       setError(err.message);
     }
