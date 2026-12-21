@@ -93,6 +93,18 @@ export function reconciliationIds(records) {
   );
 }
 
+export function reconciliationCandidates(records, statement, used, split = false) {
+  if (!statement) return [];
+  const target = Math.round(Number(statement.amount) * 100);
+  return records.filter(row => {
+    const amount = Math.round(Number(row.amount) * 100);
+    return ['transaction', 'receipt'].includes(row.kind) &&
+      row.bank === statement.bank && row.direction === statement.direction &&
+      !used.has(row.id) && amount > 0 && (split ? amount < target : amount === target);
+  }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) ||
+    String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
 export function statementReconciliation(statement, records) {
   return (records || []).find(
     r =>
