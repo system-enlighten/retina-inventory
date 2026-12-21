@@ -2993,6 +2993,7 @@ function mountRegister(root) {
       ${canReceive && selectedUnlinkedCount ? btn("Link Selected to SKU (" + selectedUnlinkedCount + ")", "purchase-link-selected-sku", "", "primary mini") : ""}
       ${canReceive && selectedPreviousPurchases.size ? btn("Delete Selected (" + selectedPreviousPurchases.size + ")", "delete-selected-previous-purchases", "", "primary mini") + " " + btn("Clear Selection", "prev-purchase-clear-select", "", "mini") : ""}
     </div>`;
+    const feedback = `<p id="purchase-sku-feedback" role="status" aria-live="polite"></p>`;
     const pager = filtered.length > pageSize ? `<div class="row receipt-controls">
       ${previousPurchaseOffset > 0 ? btn("Previous 100","prev-purchase-page",String(Math.max(0,previousPurchaseOffset - pageSize)),"mini") : ""}
       <span class="muted">Showing ${previousPurchaseOffset + 1}–${Math.min(filtered.length, previousPurchaseOffset + pageSize)} of ${filtered.length}</span>
@@ -3002,7 +3003,7 @@ function mountRegister(root) {
       [165,"Retina SKU"],[175,"Product Name"],[80,"Thumbnail"],[235,"Description as Billed"],[175,"Supplier"],
       [130,"Invoice No."],[105,"Invoice Date"],[100,"Type"],[95,"Qty"],[110,"Unit Cost"],[70,"Bill"],[235,"Actions"]];
     return panel("","Uploaded Previous Purchases",
-      controls + pager + (linkedCards ? `<div class="purchase-history-cards">${linkedCards}</div>` : "") + (rowsHtml ? housingDatabaseGrid("Uploaded Previous Purchases", cols.map(c => c[0]),
+      controls + feedback + pager + (linkedCards ? `<div class="purchase-history-cards">${linkedCards}</div>` : "") + (rowsHtml ? housingDatabaseGrid("Uploaded Previous Purchases", cols.map(c => c[0]),
         cols.map(([w,label],i) => (canReceive && i === 0) ? `<th scope="col">${label}</th>` : `<th scope="col">${esc(label)}</th>`).join(""), rowsHtml)
         : linkedCards ? "" : empty("No uploaded previous purchases match this filter.")));
   }
@@ -3025,6 +3026,33 @@ function mountRegister(root) {
         <div><div>${esc(item.name)}</div><small class="muted">${esc([item.inStock ? "Stockroom" : item.group, item.spec].filter(Boolean).join(" · "))}</small></div>
         ${btn("Link SKU","select-link-sku",item.id,"mini primary")}
       </div>`).join("") || empty("No matching Retina SKUs found.")}</div>`;
+  }
+
+  let purchaseSkuSaving = false;
+
+  async function savePurchaseSku(ids, chosen) {
+    const sku = chosen?.id || "";
+    for (let offset = 0; offset < ids.length; offset += 250) {
+      const batchIds = ids.slice(offset, offset + 250);
+      const result = await productionRequest("purchaseHistoryLinkSku", {
+        estimate: { ids: batchIds, sku, catalogItem: chosen?.catalogItem || null }
+      });
+      if (result.estimate?.updated !== batchIds.length) {
+        throw Error("Some purchase rows changed. Refresh the register and try again.");
+      }
+      batchIds.forEach(id => selectedPreviousPurchases.delete(id));
+    }
+  }
+
+  async function refreshPurchaseSkuView(message) {
+    try {
+      await loadProduction();
+    } catch (error) {
+      message += " Refresh the page to see the saved change. " + error.message;
+    }
+    const status = $("purchase-sku-feedback");
+    if (status) status.textContent = message;
+    note(message);
   }
 
   function openLinkSkuModal(mode, rowId, selectedIds = null) {
@@ -7803,20 +7831,26 @@ function mountRegister(root) {
         render();
         return;
       }
+      if (purchaseSkuSaving) return;
+      const dialog = $("dialog");
+      const form = dialog.querySelector("form");
+      const status = form.querySelector(".error");
+      purchaseSkuSaving = true;
       if (button) button.disabled = true;
+      status.textContent = chosen ? "Linking SKU…" : "Unlinking SKU…";
       try {
-        for (let offset = 0; offset < ids.length; offset += 250) {
-          const batchIds = ids.slice(offset, offset + 250);
-          await productionRequest("purchaseHistoryLinkSku", {
-            estimate: { ids: batchIds, sku: chosen ? chosen.id : "", catalogItem: chosen?.catalogItem || null }
-          });
-          if (selectedIds) batchIds.forEach(id => selectedPreviousPurchases.delete(id));
+        await savePurchaseSku(ids, chosen);
+        if (form.isConnected) {
+          linkSkuModalState = null;
+          dialog.close();
         }
-        linkSkuModalState = null;
-        $("dialog").close();
-        await loadProduction();
-        note(chosen ? `Linked ${ids.length} purchase row(s) to SKU ${chosen.id}.` : "Cleared SKU link.");
+        if (previousPurchaseFilter === (chosen ? "unlinked" : "linked")) previousPurchaseFilter = "all";
+        await refreshPurchaseSkuView(chosen ? `Linked ${ids.length} purchase row(s) to SKU ${chosen.id}.` : "Cleared SKU link.");
+      } catch (error) {
+        if (form.isConnected && dialog.open) status.textContent = error.message;
+        else note(error.message);
       } finally {
+        purchaseSkuSaving = false;
         if (button?.isConnected) button.disabled = false;
       }
     },
@@ -7840,15 +7874,38 @@ function mountRegister(root) {
     },
     "prev-purchase-clear-select": () => { selectedPreviousPurchases.clear(); render(); },
     "purchase-unlink-sku": async (id, button) => {
-      if (!canReceive) return;
+      if (!canReceive || purchaseSkuSaving) return;
       const row = find(db.previousPurchases || [], id);
       if (!row || !row.sku) return;
-      if (button) button.disabled = true;
+      purchaseSkuSaving = true;
+      if (button) {
+        button.disabled = true;
+        button.textContent = "Unlinking…";
+      }
       try {
-        await productionRequest("purchaseHistoryLinkSku", { estimate: { ids: [id], sku: "" } });
-        await loadProduction();
-        note("Unlinked SKU from uploaded purchase row.");
-      } finally { if (button?.isConnected) button.disabled = false; }
+        await savePurchaseSku([id], null);
+        if (previousPurchaseFilter === "linked") previousPurchaseFilter = "all";
+        await refreshPurchaseSkuView("Unlinked " + row.sku + " from purchase " + (row.invoice || row.description) + ".");
+      } catch (error) {
+        const status = $("purchase-sku-feedback");
+        if (status) status.textContent = error.message;
+        note(error.message);
+        if (button?.isConnected) {
+          const message = document.createElement("small");
+          message.className = "error";
+          message.setAttribute("role", "alert");
+          message.textContent = error.message;
+          button.parentElement.querySelector(".sku-unlink-error")?.remove();
+          message.classList.add("sku-unlink-error");
+          button.after(message);
+        }
+      } finally {
+        purchaseSkuSaving = false;
+        if (button?.isConnected) {
+          button.disabled = false;
+          button.textContent = "Unlink";
+        }
+      }
     },
     "checkin-previous-purchase": id => {
       if (!canDispatch) throw Error("Warehouse access is required for stock check-in.");
