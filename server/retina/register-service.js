@@ -16,7 +16,7 @@ export const productionActions = Object.freeze([
   'estimateSave','estimateIssue','estimatePayment','estimateEdit','estimateDelete','invoiceGenerate','invoiceEdit','invoiceIssue',
   'invoiceFollowUp','fgCheckIn','readyDispatch','saveDispatchDetails','pickupUpdate','generalPurchaseRequest','generalPurchaseBill',
   'purchaseOrderSave','purchaseOrderRelease','purchasePrepare','purchaseReceive','purchaseHistoryImport','purchaseHistoryLinkSku',
-  'purchaseHistoryDelete','invoicePayment','salesProjectCreate',
+  'purchaseHistoryDelete','purchaseHistoryEditVoucher','invoicePayment','salesProjectCreate','mockupCreate','mockupPayment',
 ]);
 
 const validObject=v=>v && typeof v==='object' && !Array.isArray(v);
@@ -82,9 +82,14 @@ export async function loadProductionView(db,{manufacturing,purchasing,billing,ca
   const collections=new Set(['productIntakes']);
   if (purchasing) for (const key of ['purchaseOrders','pendingPurchaseReceipts','ingredients','batches','activity',
     'productionPurchaseRequests','stockOrders','previousPurchases']) collections.add(key);
-  if (billing) for (const key of ['tables','menu','sales','warehouseFgInbox','readyDispatches','pickups','estimates','invoices']) collections.add(key);
+  if (billing) for (const key of ['tables','menu','sales','warehouseFgInbox','readyDispatches','pickups','estimates','invoices','productionSheets']) collections.add(key);
   if (canReadPurchaseHistory) for (const key of ['ingredients','batches','generalPurchaseRequests','previousPurchases']) collections.add(key);
-  return loadDomain(db,'production',{collections:[...collections],publishedOnly:true,includeStock:purchasing});
+  const result=await loadDomain(db,'production',{collections:[...collections],publishedOnly:true,includeStock:purchasing});
+  if (billing) {
+    result.state.mockupRequests=(result.state.productionSheets || []).filter(row=>row.jobType==='Mock-up').map(({id,projectId,ref,status,warehouseReviewedAt,jobType})=>({id,projectId,ref,status,warehouseReviewedAt,jobType}));
+    delete result.state.productionSheets;
+  }
+  return result;
 }
 
 function validateSnapshot(previous,next,access) {
@@ -102,6 +107,15 @@ function validateSnapshot(previous,next,access) {
     throw new HttpError(403,'Use the dedicated dispatch action for a billing or dispatch change.');
   }
   if (added.length && !access.canWrite) throw new HttpError(403,'Warehouse or Manufacturing write access is required.');
+  const priorMockup=new Map((previous.productionSheets || []).filter(sheet=>sheet.jobType==='Mock-up').map(sheet=>[sheet.id,sheet]));
+  for (const sheet of next.productionSheets || []) {
+    const old=priorMockup.get(sheet.id);
+    if (!old) continue;
+    if (old.warehouseReviewedAt && old.warehouseReviewedAt!==sheet.warehouseReviewedAt)
+      throw new HttpError(409,'A completed mock-up stock review cannot be changed.');
+    if (!old.warehouseReviewedAt && sheet.warehouseReviewedAt && !access.canWarehouse)
+      throw new HttpError(403,'Warehouse access is required to review mock-up stock.');
+  }
   verifyProductionSnapshot(previous,next);
 }
 

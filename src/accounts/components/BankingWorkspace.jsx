@@ -5,6 +5,7 @@ import {
   BANK_LABELS,
   bankBookEntries,
   formatMoney,
+  reconciliationCandidates,
   reconciliationIds,
   reconciliationIndex,
   statementReconciliation,
@@ -13,6 +14,7 @@ import {
 import { KOTAK_STATEMENT_CSV_TEMPLATE, readBankStatementFile } from '../lib/kotakStatement.js';
 
 export default function BankingWorkspace({
+  invoicePayments = [],
   data,
   bridge,
   initialBank = null,
@@ -29,6 +31,7 @@ export default function BankingWorkspace({
   const [selectedStmtId, setSelectedStmtId] = useState(null);
   const [mode, setMode] = useState('match');
   const [chosen, setChosen] = useState([]);
+  const [splitMatch, setSplitMatch] = useState(false);
   const [form, setForm] = useState({});
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -41,25 +44,30 @@ export default function BankingWorkspace({
   const cashBook = activeBank === 'Cash';
 
   const lookup = useMemo(() => reconciliationIndex(records), [records]);
-  const statements = useMemo(() => (cashBook ? [] : records.filter(r => r.kind === 'statement' && r.bank === activeBank)), [records, activeBank, cashBook]);
+  const statements = useMemo(() => (
+    cashBook ? [] : records.filter(row => row.kind === 'statement' && row.bank === activeBank)
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+  ), [records, activeBank, cashBook]);
   const pending = useMemo(() => statements.filter(r => !lookup(r)), [statements, lookup]);
-  const books = useMemo(() => bankBookEntries(records, activeBank), [records, activeBank]);
+  const books = useMemo(() => bankBookEntries([...records, ...invoicePayments], activeBank), [records, invoicePayments, activeBank]);
   const used = useMemo(() => reconciliationIds(records), [records]);
-  const balanceOf = b => records.reduce((s, r) => s + (r.postings || []).filter(p => p.head === b).reduce((n, p) => n + (Number(p.debit) || 0) - (Number(p.credit) || 0), 0), 0);
+  const balanceOf = b => [...records, ...invoicePayments].reduce((s, r) => s + (r.postings || []).filter(p => p.head === b).reduce((n, p) => n + (Number(p.debit) || 0) - (Number(p.credit) || 0), 0), 0);
 
   const activeStmt = statements.find(r => r.id === selectedStmtId) || null;
-  const allMatches = activeStmt
-    ? records.filter(r => ['transaction', 'receipt'].includes(r.kind) && r.bank === activeBank && r.direction === activeStmt.direction && !used.has(r.id))
-    : [];
-  const chosenSum = allMatches.filter(r => chosen.includes(r.id)).reduce((n, r) => n + Number(r.amount || 0), 0);
-  const remaining = (activeStmt?.amount || 0) - chosenSum;
+  const exactMatches = reconciliationCandidates(records, activeStmt, used);
+  const allMatches = splitMatch ? reconciliationCandidates(records, activeStmt, used, true) : exactMatches;
+  const selectedMatches = allMatches.filter(row => chosen.includes(row.id));
+  const allocated = selectedMatches.reduce((sum, row) => sum + Math.round(Number(row.amount) * 100), 0);
+  const remaining = (Math.round(Number(activeStmt?.amount || 0) * 100) - allocated) / 100;
 
   function openStmt(row) {
+    const matches = reconciliationCandidates(records, row, used);
     setSelectedStmtId(row.id);
-    setMode(row.entryType === 'Contra' ? 'contra' : 'manual');
-    setChosen(focusTransactionId && !used.has(focusTransactionId) ? [focusTransactionId] : []);
+    setMode(row.entryType === 'Contra' ? 'contra' : matches.length ? 'match' : 'manual');
+    setSplitMatch(false);
+    setChosen(matches.some(match => match.id === focusTransactionId) ? [focusTransactionId] : []);
     setForm({
-      head: row.suggestedHead || '',
+      head: heads.some(([head]) => head === row.suggestedHead) ? row.suggestedHead : '',
       projectId: '',
       beneficiary: row.beneficiary || '',
       classification: '',
@@ -82,9 +90,13 @@ export default function BankingWorkspace({
         rows.push(...parsed);
       }
       if (!rows.length) throw Error('No transactions found in the uploaded statement.');
-      const res = await onSaveMutation({ type: 'importStatements', rows, autoMatch: true });
+      const { result } = await onSaveMutation({ type: 'importStatements', rows, autoMatch: true });
+      setQuery('');
+      setSelectedStmtId(null);
       setView('pending');
-      setMessage(`${res.imported} statement lines imported · ${res.duplicates} duplicates skipped · ${res.matched} matched automatically.`);
+      setMessage([result?.imported, result?.duplicates, result?.matched].every(Number.isSafeInteger)
+        ? `${result.imported} statement lines imported · ${result.duplicates} duplicates skipped · ${result.matched} matched automatically.`
+        : 'Statement upload completed. See Statement History for the saved lines.');
     } catch (err) {
       setError(err.message);
     }
@@ -97,12 +109,27 @@ export default function BankingWorkspace({
       type: 'saveReconciliation',
       statementId: activeStmt.id,
       mode,
-      matchIds: chosen,
+      matchIds: mode === 'contra' ? [] : selectedMatches.map(row => row.id),
       ...form
     });
     setSelectedStmtId(null);
     setChosen([]);
     setMessage('Statement line reconciled.');
+  }
+
+  async function undoReconciliation(reconciliation) {
+    if (!window.confirm('Undo this reconciliation and return the statement line to Pending?')) return;
+    setError('');
+    setMessage('');
+    try {
+      await onSaveMutation({ type: 'undoReconciliation', id: reconciliation.id });
+      setView('pending');
+      setSelectedStmtId(null);
+      setChosen([]);
+      setMessage('Reconciliation removed. The statement line is pending again.');
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   const activeList = cashBook ? books : view === 'pending' ? pending : view === 'books' ? books : statements;
@@ -279,7 +306,8 @@ export default function BankingWorkspace({
                       const book = cashBook || view === 'books';
                       const amt = book ? row.bookAmount : row.amount;
                       const dir = book ? row.bookDirection : row.direction;
-                      const rec = book ? row.reconciled : Boolean(lookup(row));
+                      const reconciliation = book ? null : lookup(row);
+                      const rec = book ? row.reconciled : Boolean(reconciliation);
                       return (
                         <tr key={row.id} className={activeStmt?.id === row.id ? 'is-selected' : rec ? 'reconcile-confirmed-match' : ''}>
                           <td>{row.date}</td>
@@ -299,6 +327,11 @@ export default function BankingWorkspace({
                           </td>
                           <td>
                             <span className={'reconcile-status' + (rec ? ' done' : '')}>{book ? row.status : rec ? 'Matched' : 'To Reconcile'}</span>
+                            {!readOnly && reconciliation && (
+                              <button type="button" disabled={busy} onClick={() => undoReconciliation(reconciliation)}>
+                                Undo Reconciliation
+                              </button>
+                            )}
                             {row.reversalFlag && <small style={{ display: 'block', color: '#962f24' }}>UPI Reversal</small>}
                           </td>
                           <td>{dir === 'Inflow' ? formatMoney(amt) : '—'}</td>
@@ -330,7 +363,7 @@ export default function BankingWorkspace({
                 <header>
                   <div role="tablist">
                     <button type="button" role="tab" aria-selected={mode === 'match'} onClick={() => setMode('match')}>
-                      Match ({allMatches.length})
+                      Match ({exactMatches.length})
                     </button>
                     <button type="button" role="tab" aria-selected={mode === 'manual'} onClick={() => setMode('manual')}>
                       Categorize
@@ -352,16 +385,23 @@ export default function BankingWorkspace({
                   </div>
                   <small>{activeStmt.description}</small>
                 </div>
-                <div className="reconcile-panel-content">
+                <div className="reconcile-panel-content" key={activeStmt.id + mode + splitMatch}>
                   {mode === 'match' && (
                     <div>
                       <p>Pending to allocate: {formatMoney(remaining)}</p>
+                      <label>
+                        <input type="checkbox" checked={splitMatch} onChange={event => {
+                          setSplitMatch(event.target.checked);
+                          setChosen([]);
+                        }} />
+                        Match multiple entries
+                      </label>
                       {allMatches.map(m => (
                         <button
                           key={m.id}
                           type="button"
                           className={'reconcile-match' + (chosen.includes(m.id) ? ' selected' : '')}
-                          onClick={() => setChosen(ids => (ids.includes(m.id) ? ids.filter(x => x !== m.id) : [...ids, m.id]))}
+                          onClick={() => setChosen(ids => (ids.includes(m.id) ? ids.filter(x => x !== m.id) : splitMatch ? [...ids, m.id] : [m.id]))}
                         >
                           <span>
                             <strong>
@@ -374,7 +414,7 @@ export default function BankingWorkspace({
                           {chosen.includes(m.id) && <Check size={16} />}
                         </button>
                       ))}
-                      {!allMatches.length && <p>No unlinked Debit/Credit entries match this direction. Switch to Categorize or Contra tab.</p>}
+                      {!allMatches.length && <p>No unreconciled {splitMatch ? 'smaller entries' : 'entries for ' + formatMoney(activeStmt.amount)} found for this bank and direction.</p>}
                     </div>
                   )}
                   {mode === 'manual' && (
@@ -421,7 +461,7 @@ export default function BankingWorkspace({
                   <div className="accounts-actions" style={{ margin: 0 }}>
                     <button
                       type="button"
-                      disabled={busy || readOnly || (mode === 'match' && remaining !== 0) || (mode === 'manual' && !form.head)}
+                      disabled={busy || readOnly || (mode === 'match' && (!selectedMatches.length || remaining !== 0)) || (mode === 'manual' && !form.head)}
                       onClick={saveReconciliation}
                     >
                       {busy ? 'Saving...' : mode === 'match' ? 'Confirm Match' : mode === 'contra' ? 'Save Contra' : 'Categorize & Post'}

@@ -169,7 +169,8 @@ function verifyWarehouseIssues(before,after,changes) {
       (bench.productionSheetId || null)!==(issue.sheetId || null)) {
       throw new HttpError(409,'The material challan must match an unissued job at its workbench.');
     }
-    const required=bomDemand(bench.lines);
+    const sheet=(before.productionSheets || []).find(row=>row.id===bench.productionSheetId);
+    const required=bomDemand(bench.lines,{nested:sheet?.jobType==='Mock-up'});
     const submitted=new Map();
     for (const line of issue.stock || []) {
       const quantity=scaled(line.qty);
@@ -200,9 +201,34 @@ export function verifyProductionSnapshot(before,after) {
   }
   const assignments=(after.tables || []).filter(table=>table.productionSheetId && /bench/i.test(table.kind || table.name)).map(table=>table.productionSheetId);
   if (new Set(assignments).size!==assignments.length) throw new HttpError(409,'A production sheet is already assigned to a workbench.');
+  const previousMockups=new Map((before.productionSheets || []).filter(row=>row.jobType==='Mock-up').map(row=>[row.id,row]));
+  for (const sheet of (after.productionSheets || []).filter(row=>row.jobType==='Mock-up')) {
+    const previous=previousMockups.get(sheet.id);
+    if (!previous || ['jobType','projectId','ref','lines','requirement','mockupPaymentCents','createdAt'].some(key=>!same(previous[key],sheet[key])))
+      throw new HttpError(409,'Use the dedicated mock-up request action for request details.');
+    if (sheet.status==='Assigned' && !sheet.warehouseReviewedAt)
+      throw new HttpError(409,'Complete the Warehouse review before assigning a mock-up.');
+    previousMockups.delete(sheet.id);
+  }
+  if (previousMockups.size) throw new HttpError(409,'Mock-up requests cannot be removed by a production save.');
+  const oldReady=new Map((before.readyDispatches || []).filter(row=>row.jobType==='Mock-up').map(row=>[row.id,row]));
+  for (const row of (after.readyDispatches || []).filter(row=>row.jobType==='Mock-up')) {
+    const previous=oldReady.get(row.id);
+    if (!previous || !same(previous.mockupPayment,row.mockupPayment) || !same(previous.mockupPaymentCents,row.mockupPaymentCents) ||
+        !same(previous.productionSheetId,row.productionSheetId))
+      throw new HttpError(409,'Use the dedicated finished-goods or payment action.');
+    oldReady.delete(row.id);
+  }
+  if (oldReady.size) throw new HttpError(409,'Use the dedicated dispatch action for a finished mock-up.');
   const oldHandovers=new Set((before.warehouseFgInbox || []).map(row=>row.id));
   for (const handover of (after.warehouseFgInbox || []).filter(row=>!oldHandovers.has(row.id))) {
-    if (handover.jobType==='Mock-up') continue;
+    if (handover.jobType==='Mock-up') {
+      const request=(before.productionSheets || []).find(row=>row.id===handover.productionSheetId);
+      if (request?.jobType==='Mock-up' && (!request.warehouseReviewedAt ||
+          handover.mockupPaymentCents!==request.mockupPaymentCents || !handover.lines?.length))
+        throw new HttpError(409,'Mock-up handover must match the reviewed production request.');
+      continue;
+    }
     const sheet=after.productionSheets?.find(row=>row.id===handover.productionSheetId);
     const estimate=before.estimates?.find(row=>row.id===sheet?.estimateId);
     const version=estimate?.versions?.find(row=>row.revision===sheet?.estimateRevision);
