@@ -7,6 +7,9 @@ export function mutateProduction(state, input) {
   if (input.action === 'purchaseHistoryImport') return retinaImportPreviousPurchases_(state,data,input.email);
   if (input.action === 'purchaseHistoryLinkSku') return retinaLinkPreviousPurchaseSku_(state,data);
   if (input.action === 'purchaseHistoryDelete') return retinaDeletePreviousPurchase_(state,data);
+  if (input.action === 'purchaseHistoryEditVoucher') return retinaEditPreviousPurchaseVoucher_(state,data,input.email);
+  if (input.action === 'mockupCreate') return retinaCreateMockup_(state,data,input.email);
+  if (input.action === 'mockupPayment') return retinaConfirmMockupPayment_(state,data,input.email);
   if (input.action === 'generalPurchaseBill') return retinaGeneralBill_(state,input);
   if (input.action === 'generalPurchaseRequest') return retinaGeneralRequest_(state,input);
   if (input.action === 'purchaseOrderSave' || input.action === 'purchaseOrderRelease') return retinaPurchaseOrder_(state,input);
@@ -109,6 +112,12 @@ export function mutateProduction(state, input) {
       documentRef = invoice.id;
     } else if (order.jobType !== 'Mock-up' || !documentRef || documentRef.length > 120) {
       throw Error('A delivery challan is required for a mock-up.');
+    }
+    if (isHandover && order.jobType === 'Mock-up') {
+      const sheet=(state.productionSheets || []).find(row=>row.id === order.productionSheetId);
+      const required=sheet?.jobType === 'Mock-up' ? Number(sheet.mockupPaymentCents || 0) : Number(order.mockupPaymentCents || 0);
+      if (required > 0 && (!order.mockupPayment || order.mockupPayment.cents !== required || !order.mockupPayment.reference))
+        throw Error('Confirm the full mock-up payment before dispatch.');
     }
     if (state.sales.some(function(row) { return row.ref === documentRef; })) throw Error('This document is already in the dispatch register.');
     if (!isHandover) {
@@ -659,6 +668,82 @@ function retinaLinkPreviousPurchaseSku_(state, data) {
   });
   if (!updated) throw Error('No matching uploaded purchase rows were found.');
   return { updated:updated, sku:item ? item.id : '' };
+}
+
+function retinaEditPreviousPurchaseVoucher_(state,data,email) {
+  const id=typeof data.id==='string' ? data.id.trim() : '';
+  const invoice=typeof data.invoice==='string' ? data.invoice.trim() : '';
+  if (!id || !invoice || invoice.length>120 || typeof data.previousInvoice!=='string')
+    throw Error('Select the purchase and enter a voucher number of up to 120 characters.');
+  const row=(state.previousPurchases || []).find(item=>item.id===id);
+  if (!row) throw Error('Uploaded purchase row not found.');
+  if (data.generalOnly && row.kind!=='General') throw Error('Accounts can only edit general purchase records.');
+  if (String(row.invoice || '')===invoice) return {id,invoice};
+  if (String(row.invoice || '')!==data.previousInvoice) throw Error('A newer voucher number is saved. Reload and retry.');
+  // Retain the original source and the stock receipt; this edits only the reference on the uploaded purchase line.
+  (row.voucherHistory ||= []).push({previous:row.invoice || '',invoice,changedAt:new Date().toISOString(),changedBy:email});
+  row.invoice=invoice;
+  return {id,invoice};
+}
+
+function retinaCreateMockup_(state,data,email) {
+  const id=typeof data.id==='string' ? data.id.trim() : '';
+  const requirement=typeof data.requirement==='string' ? data.requirement.trim() : '';
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id) ||
+      !requirement || requirement.length>500 || !Number.isSafeInteger(data.paymentCents) ||
+      data.paymentCents<1 || data.paymentCents>10000000000 || !Array.isArray(data.lines) ||
+      data.lines.length<1 || data.lines.length>300) throw Error('Enter a mock-up project, products, instructions and payment amount.');
+  const project=(state.tables || []).find(row=>row.id===data.projectId &&
+    (row.recordType==='project' || ['Commercial','Residential','Hospitality','Other project'].includes(row.kind)));
+  if (!project) throw Error('Select an existing project.');
+  const lines=data.lines.map(item=>{
+    const code=String(item?.sku || '').trim().toUpperCase();
+    if (!code || !Number.isSafeInteger(item.count) || item.count<1 || item.count>1000000)
+      throw Error('Each mock-up line requires an approved product and valid quantity.');
+    const matches=(state.menu || []).filter(product=>String(product.code || '').trim().toUpperCase()===code &&
+      (!item.productId || product.id===item.productId) &&
+      (Object.keys(product.recipe || {}).length || product.sourceBOM?.length));
+    if (matches.length!==1) throw Error('Select a unique product with an approved BOM.');
+    const product=matches[0];
+    return {id:randomUUID(),dish:product.id,code:product.code,name:product.name,group:product.group,
+      count:item.count,price:0,unit:product.unit || 'pcs',recipe:structuredClone(product.recipe || {}),
+      sourceBOM:structuredClone(product.sourceBOM || []),bomRevision:product.bomRevision,configuration:product.configuration};
+  });
+  state.productionSheets ||= [];
+  const existing=state.productionSheets.find(sheet=>sheet.id===id);
+  if (existing) {
+    if (existing.jobType!=='Mock-up' || existing.projectId!==project.id || existing.requirement!==requirement ||
+        existing.mockupPaymentCents!==data.paymentCents || JSON.stringify(existing.lines?.map(line=>[line.dish,line.count]))!==JSON.stringify(lines.map(line=>[line.dish,line.count])))
+      throw Error('That request identifier is already in use.');
+    return existing;
+  }
+  let number=state.productionSheets.reduce((max,sheet)=>Math.max(max,Number(/^MU-(\d+)$/.exec(sheet.ref || '')?.[1] || 0)),0)+1;
+  const sheet={id,ref:'MU-'+String(number).padStart(4,'0'),name:project.name,projectId:project.id,kind:'Direct',
+    jobType:'Mock-up',status:'Draft',lines,pending:[],requirement,mockupPaymentCents:data.paymentCents,
+    createdAt:new Date().toISOString(),createdBy:email};
+  state.productionSheets.push(sheet);
+  return sheet;
+}
+
+function retinaConfirmMockupPayment_(state,data,email) {
+  const reference=typeof data.reference==='string' ? data.reference.trim() : '';
+  const order=(state.readyDispatches || []).find(row=>row.id===data.id);
+  const sheet=(state.productionSheets || []).find(row=>row.id===order?.productionSheetId);
+  if (!order || order.jobType!=='Mock-up' || sheet?.jobType!=='Mock-up' || !reference || reference.length>120)
+    throw Error('Select a mock-up ready for dispatch and enter the payment reference.');
+  const cents=sheet.mockupPaymentCents;
+  if (!Number.isSafeInteger(cents) || cents<1 || order.mockupPaymentCents!==cents)
+    throw Error('The required payment does not match the production request.');
+  if (order.mockupPayment) {
+    if (order.mockupPayment.reference===reference && order.mockupPayment.cents===cents) return order;
+    throw Error('The mock-up already has a confirmed payment.');
+  }
+  const used=[...(state.readyDispatches || []),...(state.sales || [])].some(row=>row.id!==order.id &&
+    String(row.mockupPayment?.reference || '').toLowerCase()===reference.toLowerCase());
+  if (used) throw Error('This payment confirmation reference is already used.');
+  // Operational confirmation only. It does not create a second cash/bank posting; accounting entry remains in Accounts.
+  order.mockupPayment={reference,cents,confirmedAt:new Date().toISOString(),confirmedBy:email};
+  return order;
 }
 
 function retinaDeletePreviousPurchase_(state, data) {

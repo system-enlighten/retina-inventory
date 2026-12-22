@@ -222,6 +222,12 @@ export function mutateAccounts(snapshot,input) {
       }
     });
     out = { imported: stImported, duplicates: stDup, matched: stMatched };
+  } else if (type === 'undoReconciliation') {
+    const id=clean(change.id,160);
+    const index=data.records.findIndex(row=>row.id===id && row.kind==='reconciliation');
+    if (index<0) throw Error('Reconciliation not found. Refresh and try again.');
+    data.records.splice(index,1);
+    out={undone:true};
   } else if (type === 'saveReconciliation') {
     var stmt = data.records.find(function(r) { return r.id === change.statementId; });
     if (!stmt) throw Error('Statement line not found.');

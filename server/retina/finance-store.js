@@ -200,6 +200,7 @@ export async function applyAccountsJournals(tx,previous,next,revision,actor,curr
     [row.id,account,row.date,blank(row.reference),blank(row.description),row.amount,row.statementBalance ?? null,row.direction,signature]);
   }
   for (const row of changed.filter(r=>r.kind==='reconciliation')) {
+    await tx.query(`DELETE FROM ${schema}.api_retired_entities WHERE table_name='bank_reconciliations' AND record_id=$1 AND revision<=$2`,[row.id,revision]);
     const current=await tx.query(`SELECT journal_id FROM ${schema}.api_accounts_journal_links WHERE record_id=$1`,[row.id]);
     await tx.query(`INSERT INTO ${schema}.bank_reconciliations(id,statement_line_id,journal_id,mode,reference,matched_amount_minor)
       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET journal_id=excluded.journal_id,mode=excluded.mode,
