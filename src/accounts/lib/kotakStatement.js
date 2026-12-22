@@ -154,23 +154,18 @@ export function classifyKotakNarration(description = '', direction = 'Outflow', 
   };
 }
 
+function isKotakHeader(row) {
+  const headers = row.map(norm);
+  return headers.includes('transactiondate') && headers.includes('amount') && headers.includes('drcr') &&
+    headers.some(header => ['description', 'particulars'].includes(header));
+}
+
 export function isKotakMatrix(matrix) {
-  return matrix.some(
-    row =>
-      row.some(v => /transaction date/i.test(v)) &&
-      row.some(v => /^description$/i.test(v)) &&
-      row.some(v => /^amount$/i.test(v)) &&
-      row.some(v => /dr\s*\/\s*cr/i.test(v))
-  );
+  return matrix.some(isKotakHeader);
 }
 
 export function parseKotakStatementMatrix(matrix, defaultBank = 'Kotak') {
-  const headerIndex = matrix.findIndex(
-    row =>
-      row.some(v => /transaction date/i.test(v)) &&
-      row.some(v => /^amount$/i.test(v)) &&
-      row.some(v => /dr\s*\/\s*cr/i.test(v))
-  );
+  const headerIndex = matrix.findIndex(isKotakHeader);
   if (headerIndex < 0) throw Error('Kotak statement header row not found.');
   const headers = matrix[headerIndex].map(h => clean(h).toLowerCase());
   const dateIdx = headers.findIndex(h => /transaction date/.test(h));
@@ -225,13 +220,15 @@ export function parseKotakStatementMatrix(matrix, defaultBank = 'Kotak') {
   return parsed;
 }
 
+function isStandardStatementHeader(row) {
+  const headers = row.map(norm);
+  return headers.some(header => ['date', 'transactiondate'].includes(header)) &&
+    headers.some(header => /^(debit|dr|withdrawal|outflow)/.test(header)) &&
+    headers.some(header => /^(credit|cr|deposit|inflow)/.test(header));
+}
+
 export function parseStandardStatementMatrix(matrix, defaultBank = 'Kotak') {
-  const headerIndex = matrix.findIndex(
-    row =>
-      row.some(v => /date/i.test(v)) &&
-      row.some(v => /^(debit|dr|withdrawal|outflow)/i.test(clean(v))) &&
-      row.some(v => /^(credit|cr|deposit|inflow)/i.test(clean(v)))
-  );
+  const headerIndex = matrix.findIndex(isStandardStatementHeader);
   if (headerIndex < 0) {
     throw Error('Statement must contain Date, Debit and Credit columns (or raw Kotak CSV format).');
   }
@@ -277,6 +274,21 @@ export function parseStandardStatementMatrix(matrix, defaultBank = 'Kotak') {
   return parsed;
 }
 
+// Excel can display dates in a locale-specific format even though the cells store numeric serials.
+function normalizeWorksheetDates(book, sheet, matrix, headerIndex) {
+  const range = XLSX.utils.decode_range(sheet['!ref']);
+  const date1904 = Boolean(book.Workbook?.WBProps?.date1904);
+  matrix[headerIndex].forEach((header, column) => {
+    if (!['date', 'paymentdate', 'transactiondate', 'valuedate'].includes(norm(header))) return;
+    for (let index = headerIndex + 1; index < matrix.length; index++) {
+      const cell = sheet[XLSX.utils.encode_cell({ r: range.s.r + index, c: range.s.c + column })];
+      if (cell?.t !== 'n') continue;
+      const date = XLSX.SSF.parse_date_code(cell.v, { date1904 });
+      if (date) matrix[index][column] = normalizeDateStr(`${date.y}-${date.m}-${date.d}`);
+    }
+  });
+}
+
 export async function readBankStatementFile(file, defaultBank = 'Kotak') {
   if (file.size > 5 * 1024 * 1024) throw Error('Choose a statement smaller than 5 MB.');
   if (/\.(csv|tsv)$/i.test(file.name)) {
@@ -289,12 +301,12 @@ export async function readBankStatementFile(file, defaultBank = 'Kotak') {
     const sheet = book.Sheets[name];
     if (!sheet['!ref']) continue;
     const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false });
-    if (isKotakMatrix(matrix)) return parseKotakStatementMatrix(matrix, defaultBank);
-    try {
-      return parseStandardStatementMatrix(matrix, defaultBank);
-    } catch {
-      // try next sheet
-    }
+    const headerIndex = matrix.findIndex(row => isKotakHeader(row) || isStandardStatementHeader(row));
+    if (headerIndex < 0) continue;
+    normalizeWorksheetDates(book, sheet, matrix, headerIndex);
+    const parse = isKotakHeader(matrix[headerIndex]) ? parseKotakStatementMatrix : parseStandardStatementMatrix;
+    const rows = parse(matrix, defaultBank);
+    if (rows.length) return rows;
   }
   throw Error('No valid Kotak or Date/Debit/Credit statement sheet found.');
 }
@@ -308,6 +320,12 @@ function normalizeTemplateDate(value, monthFirst) {
   return Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === date ? date : '';
 }
 
+function isTransactionHeader(row) {
+  const headers = row.map(norm);
+  return headers.some(value => ['paymentdate', 'date'].includes(value)) &&
+    headers.some(value => ['debitcredit', 'direction', 'pleaseselect'].includes(value));
+}
+
 export async function readDebitCreditImportFile(file, heads = []) {
   if (file.size > 5 * 1024 * 1024) throw Error('Use a file below 5 MB.');
   let matrix;
@@ -315,19 +333,13 @@ export async function readDebitCreditImportFile(file, heads = []) {
     matrix = parseCsvMatrix(await file.text());
   } else if (/\.xlsx?$/i.test(file.name)) {
     const book = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false, sheetRows: 10001 });
-    const first = book.Sheets[book.SheetNames[0]];
-    const range = first['!ref'] ? XLSX.utils.decode_range(first['!ref']) : { s: { r: 0, c: 0 } };
-    matrix = XLSX.utils.sheet_to_json(first, { header: 1, defval: '', raw: false });
-    const dateColumns = matrix.find(row => row.some(value => /^(payment|transaction|value) date$|^date$/i.test(value))) || [];
-    for (const [column, header] of dateColumns.entries()) {
-      if (!/^(payment|transaction|value) date$|^date$/i.test(header)) continue;
-      for (const [index, row] of matrix.entries()) {
-        const cell = first[XLSX.utils.encode_cell({ r: range.s.r + index, c: range.s.c + column })];
-        if (cell?.t !== 'n') continue;
-        const date = XLSX.SSF.parse_date_code(cell.v, { date1904: Boolean(book.Workbook?.WBProps?.date1904) });
-        if (date) row[column] = normalizeDateStr(`${date.y}-${date.m}-${date.d}`);
-      }
-    }
+    const sheet = book.SheetNames.map(name => {
+      const worksheet = book.Sheets[name];
+      return { worksheet, rows: XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '', raw: false }) };
+    }).find(({ rows }) => isKotakMatrix(rows) || rows.some(isTransactionHeader));
+    if (!sheet) throw Error('No Debit / Credit or Kotak statement worksheet found.');
+    matrix = sheet.rows;
+    normalizeWorksheetDates(book, sheet.worksheet, matrix, matrix.findIndex(row => isKotakHeader(row) || isTransactionHeader(row)));
   } else {
     throw Error('Choose CSV, XLS or XLSX.');
   }
@@ -439,9 +451,9 @@ export function downloadDebitCreditTemplate(format = 'csv') {
     return;
   }
   const book = XLSX.utils.book_new();
-  const sheet = XLSX.utils.aoa_to_sheet([KOTAK_HEADERS]);
-  sheet['!cols'] = KOTAK_HEADERS.map(h => ({ wch: Math.max(18, h.length + 3) }));
-  XLSX.utils.book_append_sheet(book, sheet, 'Account Statement');
+  const sheet = XLSX.utils.aoa_to_sheet([TRANSACTION_TEMPLATE_HEADERS]);
+  sheet['!cols'] = TRANSACTION_TEMPLATE_HEADERS.map(h => ({ wch: Math.max(18, h.length + 3) }));
+  XLSX.utils.book_append_sheet(book, sheet, 'Debit Credit');
   XLSX.writeFile(book, `Retina_Debit_Credit_Template.${format}`, { bookType: format === 'xls' ? 'biff8' : 'xlsx' });
 }
 

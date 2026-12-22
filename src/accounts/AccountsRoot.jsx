@@ -1,7 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import './accounts.css';
+import PRODUCT_CHART from './retina-product-chart.json';
+
+const bankChartHeads = new Set(['Retina | Cash', 'Retina | Kotak']);
+const ENTRY_HEADS = PRODUCT_CHART.filter(([head]) => !bankChartHeads.has(head));
+const reportTypes = {
+  Income: 'Revenue', 'Cost of Goods Sold': 'Direct expense',
+  'Current Asset': 'Asset', 'Current Liability': 'Liability'
+};
+const REPORT_HEADS = PRODUCT_CHART.filter(([head]) => !bankChartHeads.has(head))
+  .map(([head, type, subhead]) => [head, reportTypes[type] || type, subhead]);
 import {
   bridgeRetinaProductionData,
+  invoicePaymentBookRecords,
   DEFAULT_ACCOUNTS_HEADS,
   todayIst
 } from './lib/accounting.js';
@@ -138,7 +149,17 @@ export default function AccountsRoot({ page, productionDb, onNavigatePage }) {
   };
 
   const bridge = useMemo(() => bridgeRetinaProductionData(productionDb, data, employees), [productionDb, data, employees]);
+  const invoicePayments = useMemo(
+    () => invoicePaymentBookRecords(productionDb?.invoices, data?.records),
+    [productionDb?.invoices, data?.records]
+  );
   const readOnly = needsScriptDeploy;
+  const entryData = data && { ...data, heads: ENTRY_HEADS };
+  const productChartData = data && { ...data, heads: PRODUCT_CHART };
+  const reportData = data && {
+    ...data,
+    heads: [...new Map([...REPORT_HEADS, ...(data.heads || [])].map(row => [row[0], row])).values()]
+  };
   const today = todayIst();
   const meta = PAGE_META[page] || PAGE_META[30];
   const user = { email: userEmail, name: userEmail };
@@ -167,7 +188,7 @@ export default function AccountsRoot({ page, productionDb, onNavigatePage }) {
         </div>
       )}
 
-      {page === 30 && <AccountsHome data={data} bridge={bridge} today={today} onNavigate={handleNavigate} loading={loading && !data} />}
+      {page === 30 && <AccountsHome data={reportData} bridge={bridge} today={today} onNavigate={handleNavigate} loading={loading && !data} />}
       {page === 31 && (
         <PaymentDashboard
           data={data}
@@ -182,9 +203,9 @@ export default function AccountsRoot({ page, productionDb, onNavigatePage }) {
       {page === 32 && <ProjectBilling bridge={bridge} loading={loading && !data} onSaveMutation={handleMutation} readOnly={readOnly} />}
       {page === 33 && (
         <DebitCreditTransactions
-          records={data?.records || []}
+          records={[...(data?.records || []), ...invoicePayments]}
           projects={bridge.projects || []}
-          heads={data?.heads || DEFAULT_ACCOUNTS_HEADS}
+          heads={ENTRY_HEADS}
           onSaveMutation={handleMutation}
           readOnly={readOnly}
           busy={busy}
@@ -194,7 +215,8 @@ export default function AccountsRoot({ page, productionDb, onNavigatePage }) {
       {page === 34 && <PettyCashReconciliation data={data} onSaveMutation={handleMutation} onNavigate={handleNavigate} readOnly={readOnly} busy={busy} />}
       {page === 35 && (
         <BankingWorkspace
-          data={data}
+          invoicePayments={invoicePayments}
+          data={entryData}
           bridge={bridge}
           initialBank={subContext.bank || null}
           focusTransactionId={subContext.focusTransactionId || null}
@@ -204,9 +226,9 @@ export default function AccountsRoot({ page, productionDb, onNavigatePage }) {
           busy={busy}
         />
       )}
-      {page === 36 && <ChartOfAccounts data={data} onSaveMutation={handleMutation} readOnly={readOnly} busy={busy} />}
+      {page === 36 && <ChartOfAccounts data={productChartData} readOnly />}
       {page === 37 && <PartyLedger data={data} bridge={bridge} onSaveMutation={handleMutation} readOnly={readOnly} busy={busy} />}
-      {page === 38 && <FinancialReports data={data} bridge={bridge} onSaveMutation={handleMutation} readOnly={readOnly} busy={busy} />}
+      {page === 38 && <FinancialReports data={reportData} bridge={bridge} onSaveMutation={handleMutation} readOnly={readOnly} busy={busy} />}
       {page === 39 && <GstWorkspace data={data} bridge={bridge} onSaveMutation={handleMutation} readOnly={readOnly} busy={busy} />}
       {page === 40 && <PayrollWorkspace data={data} bridge={bridge} onSaveMutation={handleMutation} onNavigate={handleNavigate} readOnly={readOnly} busy={busy} />}
       {page === 41 && <AccountsPerformance data={data} bridge={bridge} />}

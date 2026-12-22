@@ -1,0 +1,322 @@
+[
+  [
+    "Hardware & Software",
+    "Asset",
+    ""
+  ],
+  [
+    "Security Deposit",
+    "Asset",
+    ""
+  ],
+  [
+    "Fixed Deposit",
+    "Asset",
+    ""
+  ],
+  [
+    "Tools & Equipment",
+    "Asset",
+    ""
+  ],
+  [
+    "Building Renovation",
+    "Asset",
+    ""
+  ],
+  [
+    "Imprest | Pradeep",
+    "Current Asset",
+    ""
+  ],
+  [
+    "Imprest | Pankaj",
+    "Current Asset",
+    ""
+  ],
+  [
+    "Imprest | Rajesh ji",
+    "Current Asset",
+    ""
+  ],
+  [
+    "Retina | Cash",
+    "Current Asset",
+    ""
+  ],
+  [
+    "Retina | Kotak",
+    "Current Asset",
+    ""
+  ],
+  [
+    "Accounts Receivable",
+    "Current Asset",
+    ""
+  ],
+  [
+    "Input CGST",
+    "Current Asset",
+    ""
+  ],
+  [
+    "Input SGST",
+    "Current Asset",
+    ""
+  ],
+  [
+    "Input IGST",
+    "Current Asset",
+    ""
+  ],
+  [
+    "TDS Recievable",
+    "Current Asset",
+    ""
+  ],
+  [
+    "Loan",
+    "Liability",
+    ""
+  ],
+  [
+    "Output CGST",
+    "Current Liability",
+    ""
+  ],
+  [
+    "Output SGST",
+    "Current Liability",
+    ""
+  ],
+  [
+    "Output IGST",
+    "Current Liability",
+    ""
+  ],
+  [
+    "Accounts Payable",
+    "Current Liability",
+    ""
+  ],
+  [
+    "Advance from Customers",
+    "Current Liability",
+    ""
+  ],
+  [
+    "Capital from Owner",
+    "Equity",
+    ""
+  ],
+  [
+    "Personal Drawings",
+    "Equity",
+    ""
+  ],
+  [
+    "Income | Product Sales",
+    "Income",
+    ""
+  ],
+  [
+    "Income | Assembly & Installation",
+    "Income",
+    ""
+  ],
+  [
+    "Income | Repair & Maintainance",
+    "Income",
+    ""
+  ],
+  [
+    "Vehicle Expenses",
+    "Expense",
+    ""
+  ],
+  [
+    "Outward Frieght - Local [Air/Surface/Porter]",
+    "Expense",
+    ""
+  ],
+  [
+    "Office Supplies | House Keeping",
+    "Expense",
+    ""
+  ],
+  [
+    "Office Supplies | Stationary",
+    "Expense",
+    ""
+  ],
+  [
+    "Office Supplies | other",
+    "Expense",
+    ""
+  ],
+  [
+    "Daily Essentials | Milk",
+    "Expense",
+    ""
+  ],
+  [
+    "Daily Essentials | Water Bottle",
+    "Expense",
+    ""
+  ],
+  [
+    "Daily Essentials | Kitchen/Meals",
+    "Expense",
+    ""
+  ],
+  [
+    "Software Subscription",
+    "Expense",
+    ""
+  ],
+  [
+    "Service & Maintainance",
+    "Expense",
+    ""
+  ],
+  [
+    "Site Visit | Flight/Train/Bus",
+    "Expense",
+    ""
+  ],
+  [
+    "Site Visit | Uber/Rapido/Metro",
+    "Expense",
+    ""
+  ],
+  [
+    "Site Visit | Hotel",
+    "Expense",
+    ""
+  ],
+  [
+    "Site Visit | Meal",
+    "Expense",
+    ""
+  ],
+  [
+    "Site Visit | Petrol",
+    "Expense",
+    ""
+  ],
+  [
+    "Site Visit | Others",
+    "Expense",
+    ""
+  ],
+  [
+    "Rent",
+    "Expense",
+    ""
+  ],
+  [
+    "Salary Paid",
+    "Expense",
+    ""
+  ],
+  [
+    "Bank Charges",
+    "Expense",
+    ""
+  ],
+  [
+    "Penalties & Fines",
+    "Expense",
+    ""
+  ],
+  [
+    "Professional Development",
+    "Expense",
+    ""
+  ],
+  [
+    "Legal & Professional Fees",
+    "Expense",
+    ""
+  ],
+  [
+    "Electricity",
+    "Expense",
+    ""
+  ],
+  [
+    "Office Supplies |Telephone Expense",
+    "Expense",
+    ""
+  ],
+  [
+    "COGS",
+    "Cost of Goods Sold",
+    ""
+  ],
+  [
+    "COGS | CN Payment",
+    "Cost of Goods Sold",
+    ""
+  ],
+  [
+    "COGS | Raw Material Consumption",
+    "Cost of Goods Sold",
+    ""
+  ],
+  [
+    "COGS | Tools",
+    "Cost of Goods Sold",
+    ""
+  ],
+  [
+    "COGS | Packing Material",
+    "Cost of Goods Sold",
+    ""
+  ],
+  [
+    "COGS | Surface Treatment - Anodizing",
+    "Cost of Goods Sold",
+    ""
+  ],
+  [
+    "COGS | Surface Treatment - Powder Coating",
+    "Cost of Goods Sold",
+    ""
+  ],
+  [
+    "COGS | INWARD Frieght - IN[Air/Sea]",
+    "Cost of Goods Sold",
+    ""
+  ],
+  [
+    "COGS | INWARD Frieght - Local [Air/Surface/Porter]",
+    "Cost of Goods Sold",
+    ""
+  ],
+  [
+    "COGS | Manufacturing Overheads",
+    "Cost of Goods Sold",
+    ""
+  ],
+  [
+    "COGS | Prototyping & Sampling Costs",
+    "Cost of Goods Sold",
+    ""
+  ],
+  [
+    "COGS | Surface Treatment - Electroplating",
+    "Cost of Goods Sold",
+    ""
+  ],
+  [
+    "Business Travel | IN",
+    "Expense",
+    "Visa & Travel Documentation"
+  ],
+  [
+    "Business Travel",
+    "Expense",
+    "Flight Ticket"
+  ]
+]
