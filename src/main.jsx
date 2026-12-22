@@ -27,7 +27,7 @@ function App(){
     try{const u=await api('me',{},credential);setUser(u);setError('')}
     catch(e){setError(e.message);setUser(null)}
    }});
-   window.google.accounts.id.renderButton(document.getElementById('google-button'),{theme:'outline',size:'large',width:280});
+   window.google.accounts.id.renderButton(document.getElementById('google-button'),{type:'standard',theme:'outline',size:'medium',shape:'pill',text:'signin_with',logo_alignment:'left'});
   };
   if(window.google?.accounts?.id)render();
   else {const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=render;script.onerror=()=>{if(!cancelled)setError('Google sign-in could not load. Please refresh and try again.')};document.head.appendChild(script);return()=>{cancelled=true;script.remove()}}
@@ -38,19 +38,14 @@ function App(){
  },[user]);
  return <main className="retina-sign-in">
    <section className="retina-sign-in__content" aria-label="Retina sign in">
-     <h1 className="retina-sign-in__brand">RETINA</h1>
-     <p className="retina-sign-in__tagline">Architectural Lighting Company</p>
-     <blockquote className="retina-sign-in__quote">Light is the first element of design; without it there is no colour, form or texture</blockquote>
+     <h1 className="retina-sign-in__brand">retina</h1>
      <div className="retina-sign-in__access">
        {loading ? <p className="retina-sign-in__status" role="status">Restoring your sign-in…</p> :
          user ? <p className="retina-sign-in__status" role="status">Opening Retina…</p> : <div className="retina-sign-in__google" id="google-button"/>}
        {error && <p className="retina-sign-in__error" role="alert">{error}</p>}
      </div>
    </section>
-   <figure className="retina-sign-in__figure">
-     <img className="retina-sign-in__image" src="/retina-sign-in-light.jpg" alt="A single beam of light illuminates a sphere on a pedestal" width="1200" height="552"/>
-     <figcaption className="retina-sign-in__credit">Thomas E. Farin</figcaption>
-   </figure>
+   <p className="retina-sign-in__tagline">Architectural Lighting Company</p>
  </main>;
 }
 createRoot(document.getElementById('root')).render(<App/>);
